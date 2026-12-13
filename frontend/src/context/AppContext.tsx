@@ -1,0 +1,988 @@
+import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import {
+  addOrUpdateBomComponent,
+  addOrUpdateEmissionFactor,
+  addOrganizationAndUser,
+  authenticateBusinessUser,
+  createBatchForProduct,
+  createProductAndInitialBatch,
+  deleteBomComponent,
+  getVisibleBatchesForUser,
+  getVisibleProductsForUser,
+  loadOrSeedDatabase,
+  markAllNotificationsRead,
+  recordIncomingDelivery,
+  recordOutgoingDelivery,
+  recordProductInventory,
+  recordRawMaterialProcurement,
+  registerBusinessAccount,
+  requestEvidenceForAnomalyFlag,
+  resetDatabaseToSeed,
+  saveScenarioToDb,
+  submitComponentActivityData,
+  tamperLedgerEventForDemo,
+  toggleFactorDeprecated,
+  transitionSubmissionStatus,
+  updateAdminThresholds,
+  updateIncomingDeliveryStatus,
+  updateIndustryTemplate,
+  updateInventoryStockOrStatus,
+  updateOutgoingDeliveryStatus,
+} from '../services/repository';
+import type { ActivityLineInput } from '../services/calculationEngine';
+import type {
+  AdminThresholds,
+  Batch,
+  CapAndTraceDatabase,
+  DataSourceType,
+  EmissionFactor,
+  EvidenceFile,
+  GasBreakdown,
+  IncomingDelivery,
+  IncomingDeliveryStatus,
+  IndustryTemplate,
+  InventoryStatus,
+  Organization,
+  OutgoingDelivery,
+  OutgoingDeliveryStatus,
+  Product,
+  ProductInventoryRecord,
+  RawMaterialProcurement,
+  Scenario,
+  Submission,
+  SubmissionStatus,
+  User,
+} from '../types/domain';
+
+export type NavView =
+  | 'business-home'
+  | 'dashboard'
+  | 'supply-chain-ledger'
+  | 'products'
+  | 'supplier'
+  | 'review'
+  | 'scenarios'
+  | 'ledger'
+  | 'reports'
+  | 'admin'
+  | 'architecture'
+  | 'passport';
+
+export interface ToastItem {
+  id: string;
+  title: string;
+  message?: string;
+  type: 'success' | 'error' | 'warning' | 'info';
+}
+
+interface AppContextValue {
+  db: CapAndTraceDatabase | null;
+  loading: boolean;
+  currentUser: User | null;
+  activeView: NavView;
+  selectedProductId: string;
+  selectedBatchId: string;
+  passportToken: string | null;
+  darkMode: boolean;
+  toasts: ToastItem[];
+  tourStep: number | null;
+  setActiveView: (view: NavView) => void;
+  setSelectedProductId: (id: string) => void;
+  setSelectedBatchId: (id: string) => void;
+  openPublicPassport: (token: string) => void;
+  exitPublicPassport: () => void;
+  loginAsUser: (userId: string) => void;
+  loginWithCredentials: (email: string, password: string) => Promise<{ ok: boolean; error?: string }>;
+  registerBusiness: (input: {
+    businessName: string;
+    businessType: Organization['type'];
+    industryFocus: Product['industry'];
+    region: string;
+    registrationCode?: string;
+    userName: string;
+    email: string;
+    password: string;
+    title?: string;
+  }) => Promise<{ ok: boolean; error?: string }>;
+  logout: () => void;
+  toggleDarkMode: () => void;
+  pushToast: (toast: Omit<ToastItem, 'id'>) => void;
+  dismissToast: (id: string) => void;
+  startTour: () => void;
+  setTourStep: (step: number | null) => void;
+  handleResetDemoData: () => Promise<void>;
+  actions: {
+    createProductAndBatch: (input: {
+      name: string;
+      sku: string;
+      industry: Product['industry'];
+      massKg: number;
+      unit: string;
+      description: string;
+      batchCode: string;
+      quantityUnits: number;
+      productionDate: string;
+    }) => { product: Product; batch: Batch } | null;
+    createBatch: (input: {
+      productId: string;
+      batchCode: string;
+      quantityUnits: number;
+      productionDate: string;
+      cloneBomFromBatchId?: string;
+    }) => Batch | null;
+    saveBomComponent: (input: {
+      id?: string;
+      productId: string;
+      batchId: string;
+      parentId: string | null;
+      name: string;
+      materialType: string;
+      quantity: number;
+      unit: string;
+      massKg: number;
+      stage: string;
+      assignedSupplierId: string | null;
+      deadline: string | null;
+      isManufacturerOwnStage?: boolean;
+    }) => boolean;
+    removeBomComponent: (componentId: string) => void;
+    submitActivityData: (input: {
+      batchId: string;
+      componentId: string;
+      dataSource: DataSourceType;
+      reportingPeriodEnd: string;
+      productionOutputUnits: number;
+      productionOutputUnit: string;
+      lineInputs: ActivityLineInput[];
+      gasBreakdown?: GasBreakdown;
+      evidence: EvidenceFile[];
+      isDraft?: boolean;
+      parentSubmissionId?: string | null;
+      correctionReason?: string;
+    }) => Promise<Submission | null>;
+    transitionStatus: (submissionId: string, nextStatus: SubmissionStatus, comment: string) => Promise<boolean>;
+    requestEvidence: (submissionId: string, flagId: string, note: string) => void;
+    saveScenario: (scenario: Scenario) => void;
+    publishEmissionFactor: (factor: Omit<EmissionFactor, 'id'>, deprecateOldId?: string) => void;
+    toggleFactorDeprecation: (factorId: string) => void;
+    saveThresholds: (thresholds: AdminThresholds) => void;
+    saveTemplate: (template: IndustryTemplate) => void;
+    addOrgUser: (input: {
+      orgName: string;
+      orgType: Organization['type'];
+      region: string;
+      contactEmail: string;
+      userName: string;
+      userEmail: string;
+      userTitle: string;
+    }) => void;
+    markNotificationsRead: () => void;
+    triggerTamperDemo: () => void;
+    recordInventory: (input: {
+      productId?: string;
+      batchId?: string;
+      productCode: string;
+      productName: string;
+      category: Product['industry'];
+      quantityProduced: number;
+      availableStock: number;
+      unit: string;
+      productionDate: string;
+      warehouseLocation: string;
+      status: InventoryStatus;
+    }) => Promise<ProductInventoryRecord | null>;
+    updateInventoryStatus: (input: {
+      inventoryId: string;
+      availableStock?: number;
+      status?: InventoryStatus;
+    }) => Promise<boolean>;
+    recordProcurement: (input: {
+      productId: string;
+      bomComponentId?: string;
+      materialName: string;
+      materialGrade: string;
+      quantity: number;
+      unit: string;
+      supplierOrgId: string;
+      supplierName: string;
+      originCountry: string;
+      originLocation: string;
+      isImported: boolean;
+      importSourceDetails: string;
+      purchaseOrderRef: string;
+      purchaseDate: string;
+      arrivalDate: string;
+      status: RawMaterialProcurement['status'];
+    }) => Promise<RawMaterialProcurement | null>;
+    recordIncomingDelivery: (input: {
+      procurementId?: string;
+      supplierOrgId: string;
+      supplierName: string;
+      itemName: string;
+      itemCategory: IncomingDelivery['itemCategory'];
+      quantityReceived: number;
+      unit: string;
+      origin: string;
+      destination: string;
+      deliveryDate: string;
+      transportMode: IncomingDelivery['transportMode'];
+      carrierName: string;
+      trackingRef: string;
+      distanceKm: number;
+      status: IncomingDeliveryStatus;
+    }) => Promise<IncomingDelivery | null>;
+    updateIncomingStatus: (deliveryId: string, status: IncomingDeliveryStatus) => Promise<boolean>;
+    recordOutgoingDelivery: (input: {
+      productId: string;
+      batchId?: string;
+      inventoryId?: string;
+      productName: string;
+      quantity: number;
+      unit: string;
+      customerName: string;
+      customerRegion: string;
+      deliveryDestination: string;
+      dispatchDate: string;
+      transportMode: OutgoingDelivery['transportMode'];
+      carrierName: string;
+      trackingRef: string;
+      distanceKm: number;
+      status: OutgoingDeliveryStatus;
+    }) => Promise<OutgoingDelivery | null>;
+    updateOutgoingStatus: (deliveryId: string, status: OutgoingDeliveryStatus) => Promise<boolean>;
+  };
+}
+
+const AppContext = createContext<AppContextValue | undefined>(undefined);
+
+function parsePassportTokenFromPath(): string | null {
+  const path = window.location.pathname;
+  const match = path.match(/^\/passport\/([^/]+)\/?$/);
+  return match ? decodeURIComponent(match[1]) : null;
+}
+
+const SESSION_USER_KEY = 'capandtrace_session_user_id';
+
+export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const [db, setDb] = useState<CapAndTraceDatabase | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [currentUser, setCurrentUser] = useState<User | null>(null);
+  const [activeView, setActiveView] = useState<NavView>('business-home');
+  const [selectedProductId, setSelectedProductId] = useState<string>('prod-ev-chassis');
+  const [selectedBatchId, setSelectedBatchId] = useState<string>('batch-ev-b01');
+  const [passportToken, setPassportToken] = useState<string | null>(() => parsePassportTokenFromPath());
+  const [darkMode, setDarkMode] = useState<boolean>(() => {
+    const saved = localStorage.getItem('capandtrace_theme');
+    return saved === 'dark';
+  });
+  const [toasts, setToasts] = useState<ToastItem[]>([]);
+  const [tourStep, setTourStep] = useState<number | null>(null);
+
+  const pushToast = useCallback((toast: Omit<ToastItem, 'id'>) => {
+    const id = `toast-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    setToasts((prev) => [...prev, { ...toast, id }]);
+    setTimeout(() => {
+      setToasts((prev) => prev.filter((t) => t.id !== id));
+    }, 4500);
+  }, []);
+
+  const dismissToast = useCallback((id: string) => {
+    setToasts((prev) => prev.filter((t) => t.id !== id));
+  }, []);
+
+  useEffect(() => {
+    if (darkMode) {
+      document.documentElement.classList.add('dark');
+      localStorage.setItem('capandtrace_theme', 'dark');
+    } else {
+      document.documentElement.classList.remove('dark');
+      localStorage.setItem('capandtrace_theme', 'light');
+    }
+  }, [darkMode]);
+
+  useEffect(() => {
+    const onPopState = () => {
+      const tok = parsePassportTokenFromPath();
+      setPassportToken(tok);
+      if (tok) {
+        setActiveView('passport');
+      }
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
+
+  const syncSelectionForUser = useCallback((database: CapAndTraceDatabase, user: User) => {
+    const prods = getVisibleProductsForUser(database, user);
+    const batches = getVisibleBatchesForUser(database, user);
+    if (prods.length > 0) setSelectedProductId(prods[0].id);
+    else setSelectedProductId('');
+    if (batches.length > 0) setSelectedBatchId(batches[0].id);
+    else setSelectedBatchId('');
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    loadOrSeedDatabase().then((loaded) => {
+      if (!active) return;
+      setDb(loaded);
+      const savedUserId = sessionStorage.getItem(SESSION_USER_KEY);
+      if (savedUserId) {
+        const restored = loaded.users.find((u) => u.id === savedUserId);
+        if (restored) {
+          setCurrentUser(restored);
+          syncSelectionForUser(loaded, restored);
+          setActiveView('business-home');
+        }
+      }
+      setLoading(false);
+    });
+    return () => {
+      active = false;
+    };
+  }, [syncSelectionForUser]);
+
+  const toggleDarkMode = useCallback(() => {
+    setDarkMode((prev) => !prev);
+  }, []);
+
+  const openPublicPassport = useCallback((token: string) => {
+    setPassportToken(token);
+    setActiveView('passport');
+    try {
+      window.history.pushState({}, '', `/passport/${encodeURIComponent(token)}`);
+    } catch {
+      // ignore in sandboxed iframes if restricted
+    }
+  }, []);
+
+  const exitPublicPassport = useCallback(() => {
+    setPassportToken(null);
+    setActiveView(currentUser ? 'business-home' : 'dashboard');
+    try {
+      window.history.pushState({}, '', '/');
+    } catch {
+      // ignore
+    }
+  }, [currentUser]);
+
+  const establishSession = useCallback(
+    (database: CapAndTraceDatabase, user: User) => {
+      setCurrentUser(user);
+      sessionStorage.setItem(SESSION_USER_KEY, user.id);
+      setPassportToken(null);
+      if (window.location.pathname.startsWith('/passport/')) {
+        try {
+          window.history.pushState({}, '', '/');
+        } catch {
+          // ignore
+        }
+      }
+      syncSelectionForUser(database, user);
+      setActiveView('business-home');
+      const orgName = database.organizations.find((o) => o.id === user.organizationId)?.name ?? user.name;
+      pushToast({
+        title: `Signed in · ${orgName}`,
+        message: `Welcome ${user.name}. Select a workspace module to continue.`,
+        type: 'info',
+      });
+    },
+    [pushToast, syncSelectionForUser]
+  );
+
+  const loginAsUser = useCallback(
+    (userId: string) => {
+      if (!db) return;
+      const user = db.users.find((u) => u.id === userId);
+      if (!user) return;
+      establishSession(db, user);
+    },
+    [db, establishSession]
+  );
+
+  const loginWithCredentials = useCallback(
+    async (email: string, password: string) => {
+      if (!db) return { ok: false, error: 'Database still initializing.' };
+      const res = await authenticateBusinessUser(db, email, password);
+      if (res.error || !res.user) {
+        return { ok: false, error: res.error || 'Authentication failed.' };
+      }
+      establishSession(db, res.user);
+      return { ok: true };
+    },
+    [db, establishSession]
+  );
+
+  const registerBusiness = useCallback(
+    async (input: {
+      businessName: string;
+      businessType: Organization['type'];
+      industryFocus: Product['industry'];
+      region: string;
+      registrationCode?: string;
+      userName: string;
+      email: string;
+      password: string;
+      title?: string;
+    }) => {
+      if (!db) return { ok: false, error: 'Database still initializing.' };
+      const res = await registerBusinessAccount(db, input);
+      if (res.error || !res.user) {
+        return { ok: false, error: res.error || 'Registration failed.' };
+      }
+      setDb(res.db);
+      establishSession(res.db, res.user);
+      return { ok: true };
+    },
+    [db, establishSession]
+  );
+
+  const logout = useCallback(() => {
+    setCurrentUser(null);
+    sessionStorage.removeItem(SESSION_USER_KEY);
+    setPassportToken(null);
+    setTourStep(null);
+    setActiveView('business-home');
+  }, []);
+
+  const handleResetDemoData = useCallback(async () => {
+    setLoading(true);
+    const fresh = await resetDatabaseToSeed();
+    setDb(fresh);
+    if (currentUser) {
+      const refreshedUser = fresh.users.find((u) => u.id === currentUser.id) ?? null;
+      setCurrentUser(refreshedUser);
+      if (refreshedUser) {
+        syncSelectionForUser(fresh, refreshedUser);
+      } else {
+        sessionStorage.removeItem(SESSION_USER_KEY);
+      }
+    } else {
+      setSelectedProductId('prod-ev-chassis');
+      setSelectedBatchId('batch-ev-b01');
+    }
+    setLoading(false);
+    pushToast({
+      title: 'Demo data reset',
+      message: 'All batches, submissions, supply chain records, and SHA-256 ledger events restored.',
+      type: 'success',
+    });
+  }, [currentUser, pushToast, syncSelectionForUser]);
+
+  const startTour = useCallback(() => {
+    if (!currentUser && db) {
+      const mfg = db.users.find((u) => u.role === 'manufacturer');
+      if (mfg) setCurrentUser(mfg);
+    }
+    setTourStep(0);
+    setSelectedProductId('prod-ev-chassis');
+    setSelectedBatchId('batch-ev-b02');
+    setActiveView('supplier');
+  }, [currentUser, db]);
+
+  const createProductAndBatchAction = useCallback(
+    (input: {
+      name: string;
+      sku: string;
+      industry: Product['industry'];
+      massKg: number;
+      unit: string;
+      description: string;
+      batchCode: string;
+      quantityUnits: number;
+      productionDate: string;
+    }) => {
+      if (!db || !currentUser) return null;
+      const res = createProductAndInitialBatch(db, currentUser, input);
+      setDb(res.db);
+      setSelectedProductId(res.product.id);
+      setSelectedBatchId(res.batch.id);
+      pushToast({
+        title: 'Product & batch created',
+        message: `${res.product.name} (${res.batch.batchCode}) initialized with ${res.product.industry} template.`,
+        type: 'success',
+      });
+      return { product: res.product, batch: res.batch };
+    },
+    [db, currentUser, pushToast]
+  );
+
+  const createBatchAction = useCallback(
+    (input: {
+      productId: string;
+      batchCode: string;
+      quantityUnits: number;
+      productionDate: string;
+      cloneBomFromBatchId?: string;
+    }) => {
+      if (!db || !currentUser) return null;
+      const res = createBatchForProduct(db, currentUser, input);
+      setDb(res.db);
+      setSelectedBatchId(res.batch.id);
+      pushToast({
+        title: 'Batch created',
+        message: `Batch ${res.batch.batchCode} ready with traceability token.`,
+        type: 'success',
+      });
+      return res.batch;
+    },
+    [db, currentUser, pushToast]
+  );
+
+  const saveBomComponentAction = useCallback(
+    (input: {
+      id?: string;
+      productId: string;
+      batchId: string;
+      parentId: string | null;
+      name: string;
+      materialType: string;
+      quantity: number;
+      unit: string;
+      massKg: number;
+      stage: string;
+      assignedSupplierId: string | null;
+      deadline: string | null;
+      isManufacturerOwnStage?: boolean;
+    }) => {
+      if (!db || !currentUser) return false;
+      const res = addOrUpdateBomComponent(db, currentUser, input);
+      if (res.error) {
+        pushToast({ title: 'BOM Validation Error', message: res.error, type: 'error' });
+        return false;
+      }
+      setDb(res.db);
+      pushToast({
+        title: input.id ? 'Component updated' : 'Component added to BOM',
+        message: `${input.name} (${input.massKg} kg)`,
+        type: 'success',
+      });
+      return true;
+    },
+    [db, currentUser, pushToast]
+  );
+
+  const removeBomComponentAction = useCallback(
+    (componentId: string) => {
+      if (!db || !currentUser) return;
+      const next = deleteBomComponent(db, currentUser, componentId);
+      setDb(next);
+      pushToast({ title: 'Component removed from BOM', type: 'info' });
+    },
+    [db, currentUser, pushToast]
+  );
+
+  const submitActivityDataAction = useCallback(
+    async (input: {
+      batchId: string;
+      componentId: string;
+      dataSource: DataSourceType;
+      reportingPeriodEnd: string;
+      productionOutputUnits: number;
+      productionOutputUnit: string;
+      lineInputs: ActivityLineInput[];
+      gasBreakdown?: GasBreakdown;
+      evidence: EvidenceFile[];
+      isDraft?: boolean;
+      parentSubmissionId?: string | null;
+      correctionReason?: string;
+    }) => {
+      if (!db || !currentUser) return null;
+      const res = await submitComponentActivityData(db, currentUser, input);
+      if (res.error) {
+        pushToast({ title: 'Submission blocked', message: res.error, type: 'error' });
+        return null;
+      }
+      setDb(res.db);
+      const flagged = res.submission.anomalyResult.flagged;
+      pushToast({
+        title: input.isDraft
+          ? 'Draft saved'
+          : input.parentSubmissionId
+            ? 'Correction appended to ledger'
+            : 'Submission recorded',
+        message: flagged
+          ? `${res.submission.totalCo2eKg.toFixed(1)} kg CO2e · ${res.submission.anomalyResult.highestSeverity} anomaly detected`
+          : `${res.submission.totalCo2eKg.toFixed(1)} kg CO2e · Hash-chained to ledger`,
+        type: flagged ? 'warning' : 'success',
+      });
+      return res.submission;
+    },
+    [db, currentUser, pushToast]
+  );
+
+  const transitionStatusAction = useCallback(
+    async (submissionId: string, nextStatus: SubmissionStatus, comment: string) => {
+      if (!db || !currentUser) return false;
+      const res = await transitionSubmissionStatus(db, currentUser, {
+        submissionId,
+        nextStatus,
+        comment,
+      });
+      if (res.error) {
+        pushToast({ title: 'Workflow constraint', message: res.error, type: 'error' });
+        return false;
+      }
+      setDb(res.db);
+      pushToast({
+        title: `Status updated to ${nextStatus}`,
+        message: 'Event recorded in immutable ledger.',
+        type: nextStatus === 'Rejected' ? 'warning' : 'success',
+      });
+      return true;
+    },
+    [db, currentUser, pushToast]
+  );
+
+  const requestEvidenceAction = useCallback(
+    (submissionId: string, flagId: string, note: string) => {
+      if (!db || !currentUser) return;
+      const next = requestEvidenceForAnomalyFlag(db, currentUser, submissionId, flagId, note);
+      setDb(next);
+      pushToast({
+        title: 'Evidence requested',
+        message: 'Notification dispatched to supplier.',
+        type: 'info',
+      });
+    },
+    [db, currentUser, pushToast]
+  );
+
+  const saveScenarioAction = useCallback(
+    (scenario: Scenario) => {
+      if (!db || !currentUser) return;
+      const next = saveScenarioToDb(db, currentUser, scenario);
+      setDb(next);
+      pushToast({
+        title: 'Scenario saved',
+        message: `${scenario.name} (-${scenario.reductionPct.toFixed(1)}% CO2e)`,
+        type: 'success',
+      });
+    },
+    [db, currentUser, pushToast]
+  );
+
+  const publishEmissionFactorAction = useCallback(
+    (factor: Omit<EmissionFactor, 'id'>, deprecateOldId?: string) => {
+      if (!db || !currentUser) return;
+      const next = addOrUpdateEmissionFactor(db, currentUser, factor, deprecateOldId);
+      setDb(next);
+      pushToast({
+        title: 'Emission factor published',
+        message: `${factor.name} ${factor.version} active.`,
+        type: 'success',
+      });
+    },
+    [db, currentUser, pushToast]
+  );
+
+  const toggleFactorDeprecationAction = useCallback(
+    (factorId: string) => {
+      if (!db || !currentUser) return;
+      const next = toggleFactorDeprecated(db, currentUser, factorId);
+      setDb(next);
+      pushToast({ title: 'Emission factor status updated', type: 'info' });
+    },
+    [db, currentUser, pushToast]
+  );
+
+  const saveThresholdsAction = useCallback(
+    (thresholds: AdminThresholds) => {
+      if (!db || !currentUser) return;
+      const next = updateAdminThresholds(db, currentUser, thresholds);
+      setDb(next);
+      pushToast({ title: 'Validation & anomaly thresholds saved', type: 'success' });
+    },
+    [db, currentUser, pushToast]
+  );
+
+  const saveTemplateAction = useCallback(
+    (template: IndustryTemplate) => {
+      if (!db || !currentUser) return;
+      const next = updateIndustryTemplate(db, currentUser, template);
+      setDb(next);
+      pushToast({
+        title: 'Industry template updated',
+        message: `${template.industry} (${template.version}) saved.`,
+        type: 'success',
+      });
+    },
+    [db, currentUser, pushToast]
+  );
+
+  const addOrgUserAction = useCallback(
+    (input: {
+      orgName: string;
+      orgType: Organization['type'];
+      region: string;
+      contactEmail: string;
+      userName: string;
+      userEmail: string;
+      userTitle: string;
+    }) => {
+      if (!db || !currentUser) return;
+      const next = addOrganizationAndUser(db, currentUser, input);
+      setDb(next);
+      pushToast({
+        title: 'Organization & user onboarded',
+        message: `${input.orgName} added as ${input.orgType}.`,
+        type: 'success',
+      });
+    },
+    [db, currentUser, pushToast]
+  );
+
+  const markNotificationsReadAction = useCallback(() => {
+    if (!db || !currentUser) return;
+    setDb(markAllNotificationsRead(db, currentUser));
+  }, [db, currentUser]);
+
+  const triggerTamperDemoAction = useCallback(() => {
+    if (!db || !currentUser) return;
+    const res = tamperLedgerEventForDemo(db, currentUser, 1);
+    setDb(res.db);
+    pushToast({
+      title: 'Tamper simulation applied',
+      message: `Modified payload of event ${res.tamperedEventId} directly in localStorage. Switch to Auditor -> Ledger Explorer and click "Verify Integrity".`,
+      type: 'warning',
+    });
+  }, [db, currentUser, pushToast]);
+
+  const recordInventoryAction = useCallback(
+    async (input: {
+      productId?: string;
+      batchId?: string;
+      productCode: string;
+      productName: string;
+      category: Product['industry'];
+      quantityProduced: number;
+      availableStock: number;
+      unit: string;
+      productionDate: string;
+      warehouseLocation: string;
+      status: InventoryStatus;
+    }) => {
+      if (!db || !currentUser) return null;
+      const res = await recordProductInventory(db, currentUser, input);
+      setDb(res.db);
+      pushToast({
+        title: 'Product inventory recorded',
+        message: `${res.record.productName} (${res.record.availableStock} ${res.record.unit}) sealed in SHA-256 ledger.`,
+        type: 'success',
+      });
+      return res.record;
+    },
+    [db, currentUser, pushToast]
+  );
+
+  const updateInventoryStatusAction = useCallback(
+    async (input: { inventoryId: string; availableStock?: number; status?: InventoryStatus }) => {
+      if (!db || !currentUser) return false;
+      const res = await updateInventoryStockOrStatus(db, currentUser, input);
+      if (res.error) {
+        pushToast({ title: 'Inventory error', message: res.error, type: 'error' });
+        return false;
+      }
+      setDb(res.db);
+      pushToast({
+        title: 'Inventory updated',
+        message: 'Stock/status change chained to ledger.',
+        type: 'success',
+      });
+      return true;
+    },
+    [db, currentUser, pushToast]
+  );
+
+  const recordProcurementAction = useCallback(
+    async (input: {
+      productId: string;
+      bomComponentId?: string;
+      materialName: string;
+      materialGrade: string;
+      quantity: number;
+      unit: string;
+      supplierOrgId: string;
+      supplierName: string;
+      originCountry: string;
+      originLocation: string;
+      isImported: boolean;
+      importSourceDetails: string;
+      purchaseOrderRef: string;
+      purchaseDate: string;
+      arrivalDate: string;
+      status: RawMaterialProcurement['status'];
+    }) => {
+      if (!db || !currentUser) return null;
+      const res = await recordRawMaterialProcurement(db, currentUser, input);
+      setDb(res.db);
+      pushToast({
+        title: input.isImported ? 'Material import recorded' : 'Procurement recorded',
+        message: `${res.procurement.materialName} (${res.procurement.originLocation}) added to supply chain ledger.`,
+        type: 'success',
+      });
+      return res.procurement;
+    },
+    [db, currentUser, pushToast]
+  );
+
+  const recordIncomingDeliveryAction = useCallback(
+    async (input: {
+      procurementId?: string;
+      supplierOrgId: string;
+      supplierName: string;
+      itemName: string;
+      itemCategory: IncomingDelivery['itemCategory'];
+      quantityReceived: number;
+      unit: string;
+      origin: string;
+      destination: string;
+      deliveryDate: string;
+      transportMode: IncomingDelivery['transportMode'];
+      carrierName: string;
+      trackingRef: string;
+      distanceKm: number;
+      status: IncomingDeliveryStatus;
+    }) => {
+      if (!db || !currentUser) return null;
+      const res = await recordIncomingDelivery(db, currentUser, input);
+      setDb(res.db);
+      pushToast({
+        title: 'Incoming delivery logged',
+        message: `${res.delivery.itemName} (${res.delivery.status}) hash-chained to ledger.`,
+        type: 'success',
+      });
+      return res.delivery;
+    },
+    [db, currentUser, pushToast]
+  );
+
+  const updateIncomingStatusAction = useCallback(
+    async (deliveryId: string, status: IncomingDeliveryStatus) => {
+      if (!db || !currentUser) return false;
+      const res = await updateIncomingDeliveryStatus(db, currentUser, deliveryId, status);
+      if (res.error) {
+        pushToast({ title: 'Delivery update failed', message: res.error, type: 'error' });
+        return false;
+      }
+      setDb(res.db);
+      pushToast({ title: `Incoming delivery marked ${status}`, type: 'success' });
+      return true;
+    },
+    [db, currentUser, pushToast]
+  );
+
+  const recordOutgoingDeliveryAction = useCallback(
+    async (input: {
+      productId: string;
+      batchId?: string;
+      inventoryId?: string;
+      productName: string;
+      quantity: number;
+      unit: string;
+      customerName: string;
+      customerRegion: string;
+      deliveryDestination: string;
+      dispatchDate: string;
+      transportMode: OutgoingDelivery['transportMode'];
+      carrierName: string;
+      trackingRef: string;
+      distanceKm: number;
+      status: OutgoingDeliveryStatus;
+    }) => {
+      if (!db || !currentUser) return null;
+      const res = await recordOutgoingDelivery(db, currentUser, input);
+      if (res.error || !res.delivery) {
+        pushToast({ title: 'Dispatch blocked', message: res.error, type: 'error' });
+        return null;
+      }
+      setDb(res.db);
+      pushToast({
+        title: 'Outgoing dispatch recorded',
+        message: `${res.delivery.quantity} ${res.delivery.unit} → ${res.delivery.customerName} chained to ledger.`,
+        type: 'success',
+      });
+      return res.delivery;
+    },
+    [db, currentUser, pushToast]
+  );
+
+  const updateOutgoingStatusAction = useCallback(
+    async (deliveryId: string, status: OutgoingDeliveryStatus) => {
+      if (!db || !currentUser) return false;
+      const res = await updateOutgoingDeliveryStatus(db, currentUser, deliveryId, status);
+      if (res.error) {
+        pushToast({ title: 'Dispatch update failed', message: res.error, type: 'error' });
+        return false;
+      }
+      setDb(res.db);
+      pushToast({ title: `Outgoing delivery marked ${status}`, type: 'success' });
+      return true;
+    },
+    [db, currentUser, pushToast]
+  );
+
+  return (
+    <AppContext.Provider
+      value={{
+        db,
+        loading,
+        currentUser,
+        activeView,
+        selectedProductId,
+        selectedBatchId,
+        passportToken,
+        darkMode,
+        toasts,
+        tourStep,
+        setActiveView,
+        setSelectedProductId,
+        setSelectedBatchId,
+        openPublicPassport,
+        exitPublicPassport,
+        loginAsUser,
+        loginWithCredentials,
+        registerBusiness,
+        logout,
+        toggleDarkMode,
+        pushToast,
+        dismissToast,
+        startTour,
+        setTourStep,
+        handleResetDemoData,
+        actions: {
+          createProductAndBatch: createProductAndBatchAction,
+          createBatch: createBatchAction,
+          saveBomComponent: saveBomComponentAction,
+          removeBomComponent: removeBomComponentAction,
+          submitActivityData: submitActivityDataAction,
+          transitionStatus: transitionStatusAction,
+          requestEvidence: requestEvidenceAction,
+          saveScenario: saveScenarioAction,
+          publishEmissionFactor: publishEmissionFactorAction,
+          toggleFactorDeprecation: toggleFactorDeprecationAction,
+          saveThresholds: saveThresholdsAction,
+          saveTemplate: saveTemplateAction,
+          addOrgUser: addOrgUserAction,
+          markNotificationsRead: markNotificationsReadAction,
+          triggerTamperDemo: triggerTamperDemoAction,
+          recordInventory: recordInventoryAction,
+          updateInventoryStatus: updateInventoryStatusAction,
+          recordProcurement: recordProcurementAction,
+          recordIncomingDelivery: recordIncomingDeliveryAction,
+          updateIncomingStatus: updateIncomingStatusAction,
+          recordOutgoingDelivery: recordOutgoingDeliveryAction,
+          updateOutgoingStatus: updateOutgoingStatusAction,
+        },
+      }}
+    >
+      {children}
+    </AppContext.Provider>
+  );
+};
+
+export function useApp(): AppContextValue {
+  const ctx = useContext(AppContext);
+  if (!ctx) throw new Error('useApp must be used inside AppProvider');
+  return ctx;
+}
