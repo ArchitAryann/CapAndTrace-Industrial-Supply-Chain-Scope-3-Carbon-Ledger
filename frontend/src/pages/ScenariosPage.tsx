@@ -63,7 +63,20 @@ export const ScenariosPage: React.FC = () => {
     });
   }, [db, batch, product, adjustments]);
 
-  if (!db || !currentUser || !batch || !product || !simulation) return null;
+  if (!db || !currentUser) return null;
+  if (!batch || !product || !simulation) {
+    return (
+      <div className="p-8 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-center space-y-2">
+        <GitBranch className="w-6 h-6 text-slate-400 mx-auto" />
+        <p className="text-sm font-semibold text-slate-900 dark:text-white">
+          No product batch available for scenario simulation
+        </p>
+        <p className="text-xs text-slate-500 dark:text-slate-400">
+          Create or select a product batch under BOM Emissions to simulate factor and transport reductions.
+        </p>
+      </div>
+    );
+  }
 
   const effectiveTargetCompId = targetCompId || batchComponents[0]?.id || '';
   const suppliers = db.organizations.filter((o) => o.type === 'supplier');

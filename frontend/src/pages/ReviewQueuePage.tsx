@@ -20,7 +20,7 @@ import type { AnomalyFlag, Submission, SubmissionStatus } from '../types/domain'
 type QueueFilter = 'all' | 'pending' | 'anomalies' | 'approved' | 'correction';
 
 export const ReviewQueuePage: React.FC = () => {
-  const { db, currentUser, selectedBatchId, actions } = useApp();
+  const { db, currentUser, selectedBatchId, setActiveView, actions } = useApp();
   const [filter, setFilter] = useState<QueueFilter>('all');
   const [batchScopeOnly, setBatchScopeOnly] = useState(false);
   const [selectedSubId, setSelectedSubId] = useState<string>('');
@@ -116,15 +116,25 @@ export const ReviewQueuePage: React.FC = () => {
           </h1>
         </div>
 
-        <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-700 dark:text-slate-300 cursor-pointer">
+        <div className="flex flex-wrap items-center gap-3">
+          <button
+            type="button"
+            onClick={() => setActiveView('factory-anomalies')}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 transition-colors"
+          >
+            <AlertTriangle className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
+            <span>Factory &amp; Sensor Anomalies</span>
+          </button>
+          <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-700 dark:text-slate-300 cursor-pointer">
           <input
             type="checkbox"
             checked={batchScopeOnly}
             onChange={(e) => setBatchScopeOnly(e.target.checked)}
             className="rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
           />
-          <span>Filter to active batch only</span>
-        </label>
+            <span>Filter to active batch only</span>
+          </label>
+        </div>
       </div>
 
       {/* Filter Segmented Bar */}

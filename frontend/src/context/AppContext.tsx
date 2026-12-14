@@ -77,6 +77,8 @@ import type {
   UtilityBillRecord,
 } from '../types/domain';
 
+export type SupplyModuleTab = 'inventory' | 'procurement' | 'incoming' | 'outgoing' | 'ledger';
+
 export type NavView =
   | 'business-home'
   | 'dashboard'
@@ -109,6 +111,7 @@ interface AppContextValue {
   loading: boolean;
   currentUser: User | null;
   activeView: NavView;
+  supplyLedgerTab: SupplyModuleTab;
   selectedProductId: string;
   selectedBatchId: string;
   passportToken: string | null;
@@ -116,6 +119,8 @@ interface AppContextValue {
   toasts: ToastItem[];
   tourStep: number | null;
   setActiveView: (view: NavView) => void;
+  setSupplyLedgerTab: (tab: SupplyModuleTab) => void;
+  navigateTo: (view: NavView, supplyTab?: SupplyModuleTab) => void;
   setSelectedProductId: (id: string) => void;
   setSelectedBatchId: (id: string) => void;
   openPublicPassport: (token: string) => void;
@@ -392,13 +397,59 @@ function parsePassportTokenFromPath(): string | null {
   return match ? decodeURIComponent(match[1]) : null;
 }
 
+const VALID_NAV_VIEWS: ReadonlySet<NavView> = new Set<NavView>([
+  'business-home',
+  'dashboard',
+  'factory-overview',
+  'bill-upload',
+  'sensor-monitoring',
+  'production-analysis',
+  'factory-anomalies',
+  'factory-reports',
+  'supply-chain-ledger',
+  'products',
+  'supplier',
+  'review',
+  'scenarios',
+  'ledger',
+  'reports',
+  'admin',
+  'architecture',
+  'passport',
+]);
+
+const VALID_SUPPLY_TABS: ReadonlySet<SupplyModuleTab> = new Set<SupplyModuleTab>([
+  'inventory',
+  'procurement',
+  'incoming',
+  'outgoing',
+  'ledger',
+]);
+
+function parseViewFromUrl(): { view: NavView | null; supplyTab: SupplyModuleTab | null } {
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const v = params.get('view') as NavView | null;
+    const t = params.get('tab') as SupplyModuleTab | null;
+    return {
+      view: v && VALID_NAV_VIEWS.has(v) ? v : null,
+      supplyTab: t && VALID_SUPPLY_TABS.has(t) ? t : null,
+    };
+  } catch {
+    return { view: null, supplyTab: null };
+  }
+}
+
 const SESSION_USER_KEY = 'capandtrace_session_user_id';
 
 export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [db, setDb] = useState<CapAndTraceDatabase | null>(null);
   const [loading, setLoading] = useState(true);
   const [currentUser, setCurrentUser] = useState<User | null>(null);
-  const [activeView, setActiveView] = useState<NavView>('business-home');
+  const [activeView, setActiveViewState] = useState<NavView>(() => parseViewFromUrl().view ?? 'business-home');
+  const [supplyLedgerTab, setSupplyLedgerTabState] = useState<SupplyModuleTab>(
+    () => parseViewFromUrl().supplyTab ?? 'inventory'
+  );
   const [selectedProductId, setSelectedProductId] = useState<string>('prod-ev-chassis');
   const [selectedBatchId, setSelectedBatchId] = useState<string>('batch-ev-b01');
   const [passportToken, setPassportToken] = useState<string | null>(() => parsePassportTokenFromPath());
@@ -421,6 +472,63 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setToasts((prev) => prev.filter((t) => t.id !== id));
   }, []);
 
+  const syncUrlHistory = useCallback((view: NavView, supplyTab?: SupplyModuleTab, replace = false) => {
+    if (view === 'passport') return;
+    try {
+      const url = new URL(window.location.href);
+      if (url.pathname.startsWith('/passport/')) {
+        url.pathname = '/';
+      }
+      if (view === 'business-home') {
+        url.searchParams.delete('view');
+        url.searchParams.delete('tab');
+      } else {
+        url.searchParams.set('view', view);
+        if (view === 'supply-chain-ledger' && supplyTab) {
+          url.searchParams.set('tab', supplyTab);
+        } else {
+          url.searchParams.delete('tab');
+        }
+      }
+      if (replace) {
+        window.history.replaceState({ view, supplyTab }, '', url.toString());
+      } else {
+        window.history.pushState({ view, supplyTab }, '', url.toString());
+      }
+    } catch {
+      // ignore in restricted environments
+    }
+  }, []);
+
+  const navigateTo = useCallback(
+    (view: NavView, supplyTab?: SupplyModuleTab) => {
+      setPassportToken(null);
+      setActiveViewState(view);
+      if (supplyTab) {
+        setSupplyLedgerTabState(supplyTab);
+      }
+      syncUrlHistory(view, supplyTab ?? (view === 'supply-chain-ledger' ? supplyLedgerTab : undefined));
+    },
+    [supplyLedgerTab, syncUrlHistory]
+  );
+
+  const setActiveView = useCallback(
+    (view: NavView) => {
+      navigateTo(view);
+    },
+    [navigateTo]
+  );
+
+  const setSupplyLedgerTab = useCallback(
+    (tab: SupplyModuleTab) => {
+      setSupplyLedgerTabState(tab);
+      if (activeView === 'supply-chain-ledger') {
+        syncUrlHistory('supply-chain-ledger', tab);
+      }
+    },
+    [activeView, syncUrlHistory]
+  );
+
   useEffect(() => {
     if (darkMode) {
       document.documentElement.classList.add('dark');
@@ -436,7 +544,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const tok = parsePassportTokenFromPath();
       setPassportToken(tok);
       if (tok) {
-        setActiveView('passport');
+        setActiveViewState('passport');
+        return;
+      }
+      const parsed = parseViewFromUrl();
+      setActiveViewState(parsed.view ?? 'business-home');
+      if (parsed.supplyTab) {
+        setSupplyLedgerTabState(parsed.supplyTab);
       }
     };
     window.addEventListener('popstate', onPopState);
@@ -463,7 +577,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         if (restored) {
           setCurrentUser(restored);
           syncSelectionForUser(loaded, restored);
-          setActiveView('business-home');
+          const urlView = parseViewFromUrl();
+          setActiveViewState(urlView.view ?? 'business-home');
+          if (urlView.supplyTab) {
+            setSupplyLedgerTabState(urlView.supplyTab);
+          }
         }
       }
       setLoading(false);
@@ -479,7 +597,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const openPublicPassport = useCallback((token: string) => {
     setPassportToken(token);
-    setActiveView('passport');
+    setActiveViewState('passport');
     try {
       window.history.pushState({}, '', `/passport/${encodeURIComponent(token)}`);
     } catch {
@@ -489,36 +607,27 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const exitPublicPassport = useCallback(() => {
     setPassportToken(null);
-    setActiveView(currentUser ? 'business-home' : 'dashboard');
-    try {
-      window.history.pushState({}, '', '/');
-    } catch {
-      // ignore
-    }
-  }, [currentUser]);
+    const nextView = currentUser ? 'business-home' : 'dashboard';
+    setActiveViewState(nextView);
+    syncUrlHistory(nextView);
+  }, [currentUser, syncUrlHistory]);
 
   const establishSession = useCallback(
     (database: CapAndTraceDatabase, user: User) => {
       setCurrentUser(user);
       sessionStorage.setItem(SESSION_USER_KEY, user.id);
       setPassportToken(null);
-      if (window.location.pathname.startsWith('/passport/')) {
-        try {
-          window.history.pushState({}, '', '/');
-        } catch {
-          // ignore
-        }
-      }
       syncSelectionForUser(database, user);
-      setActiveView('business-home');
+      setActiveViewState('business-home');
+      syncUrlHistory('business-home', undefined, true);
       const orgName = database.organizations.find((o) => o.id === user.organizationId)?.name ?? user.name;
       pushToast({
         title: `Signed in · ${orgName}`,
-        message: `Welcome ${user.name}. Select a workspace module to continue.`,
+        message: `Welcome ${user.name}.`,
         type: 'info',
       });
     },
-    [pushToast, syncSelectionForUser]
+    [pushToast, syncSelectionForUser, syncUrlHistory]
   );
 
   const loginAsUser = useCallback(
@@ -573,8 +682,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     sessionStorage.removeItem(SESSION_USER_KEY);
     setPassportToken(null);
     setTourStep(null);
-    setActiveView('business-home');
-  }, []);
+    setActiveViewState('business-home');
+    syncUrlHistory('business-home', undefined, true);
+  }, [syncUrlHistory]);
 
   const handleResetDemoData = useCallback(async () => {
     setLoading(true);
@@ -608,8 +718,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setTourStep(0);
     setSelectedProductId('prod-ev-chassis');
     setSelectedBatchId('batch-ev-b02');
-    setActiveView('supplier');
-  }, [currentUser, db]);
+    navigateTo('supplier');
+  }, [currentUser, db, navigateTo]);
 
   const createProductAndBatchAction = useCallback(
     (input: {
@@ -1294,6 +1404,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         loading,
         currentUser,
         activeView,
+        supplyLedgerTab,
         selectedProductId,
         selectedBatchId,
         passportToken,
@@ -1301,6 +1412,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         toasts,
         tourStep,
         setActiveView,
+        setSupplyLedgerTab,
+        navigateTo,
         setSelectedProductId,
         setSelectedBatchId,
         openPublicPassport,

@@ -226,10 +226,18 @@ export const FactoryReportsPage: React.FC = () => {
             type="button"
             disabled={!compiled || exportingFormat !== null}
             onClick={() => handleDownload('CSV')}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800"
           >
             <FileDown className="w-3.5 h-3.5" />
             <span>CSV</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveView('reports')}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200"
+          >
+            <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+            <span>Batch PCF &amp; QR</span>
           </button>
         </div>
       </div>

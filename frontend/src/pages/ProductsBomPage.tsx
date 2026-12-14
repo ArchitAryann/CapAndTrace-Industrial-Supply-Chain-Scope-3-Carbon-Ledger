@@ -108,6 +108,7 @@ export const ProductsBomPage: React.FC = () => {
 
   if (!db) return null;
 
+  const canEditBom = currentUser?.role === 'manufacturer' || currentUser?.role === 'admin';
   const suppliers = db.organizations.filter((o) => o.type === 'supplier' || o.type === 'manufacturer');
   const orgMap = new Map(db.organizations.map((o) => [o.id, o]));
 
@@ -285,29 +286,31 @@ export const ProductsBomPage: React.FC = () => {
             </div>
           </div>
 
-          <div className="flex items-center gap-1.5 pl-8 md:pl-0 shrink-0">
-            <button
-              onClick={() => openAddComponent(comp.id)}
-              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              <span>Child</span>
-            </button>
-            <button
-              onClick={() => openEditComponent(comp)}
-              aria-label={`Edit ${comp.name}`}
-              className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300"
-            >
-              <Edit3 className="w-3.5 h-3.5" />
-            </button>
-            <button
-              onClick={() => actions.removeBomComponent(comp.id)}
-              aria-label={`Delete ${comp.name}`}
-              className="p-1.5 rounded-lg border border-rose-200 dark:border-rose-900/60 hover:bg-rose-50 dark:hover:bg-rose-950/50 text-rose-600 dark:text-rose-400"
-            >
-              <Trash2 className="w-3.5 h-3.5" />
-            </button>
-          </div>
+          {canEditBom && (
+            <div className="flex items-center gap-1.5 pl-8 md:pl-0 shrink-0">
+              <button
+                onClick={() => openAddComponent(comp.id)}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>Child</span>
+              </button>
+              <button
+                onClick={() => openEditComponent(comp)}
+                aria-label={`Edit ${comp.name}`}
+                className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300"
+              >
+                <Edit3 className="w-3.5 h-3.5" />
+              </button>
+              <button
+                onClick={() => actions.removeBomComponent(comp.id)}
+                aria-label={`Delete ${comp.name}`}
+                className="p-1.5 rounded-lg border border-rose-200 dark:border-rose-900/60 hover:bg-rose-50 dark:hover:bg-rose-950/50 text-rose-600 dark:text-rose-400"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
         </div>
         {!isCollapsed && children.map((ch) => renderTree(ch, depth + 1))}
       </div>
@@ -325,23 +328,29 @@ export const ProductsBomPage: React.FC = () => {
             Products, Batches & BOM Builder
           </h1>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            onClick={() => setShowNewBatch(true)}
-            disabled={!activeProduct}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800"
-          >
-            <Plus className="w-3.5 h-3.5" />
-            <span>New Batch</span>
-          </button>
-          <button
-            onClick={() => setShowNewProduct(true)}
-            className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white transition-colors"
-          >
-            <Plus className="w-3.5 h-3.5" />
-            <span>Create Product</span>
-          </button>
-        </div>
+        {canEditBom ? (
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              onClick={() => setShowNewBatch(true)}
+              disabled={!activeProduct}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>New Batch</span>
+            </button>
+            <button
+              onClick={() => setShowNewProduct(true)}
+              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white transition-colors"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>Create Product</span>
+            </button>
+          </div>
+        ) : (
+          <p className="text-xs text-slate-500 dark:text-slate-400">
+            Read-only BOM view · Editing requires manufacturer role
+          </p>
+        )}
       </div>
 
       {/* Product & Batch Selector Strip */}

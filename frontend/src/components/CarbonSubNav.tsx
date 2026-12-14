@@ -31,27 +31,15 @@ export const CarbonSubNav: React.FC = () => {
   const tabs: SubTab[] = [
     {
       id: 'dashboard',
-      label: 'Supply Chain Scope 3',
-      shortLabel: 'Scope 3',
+      label: 'Carbon Overview',
+      shortLabel: 'Overview',
       icon: <BarChart3 className="w-3.5 h-3.5" />,
     },
     {
       id: 'factory-overview',
-      label: 'Factory Overview',
+      label: 'Factory Facilities',
       shortLabel: 'Factory',
       icon: <Factory className="w-3.5 h-3.5" />,
-    },
-    {
-      id: 'bill-upload',
-      label: 'Upload Bills & Calculate',
-      shortLabel: 'Upload Bills',
-      icon: <FileUp className="w-3.5 h-3.5" />,
-    },
-    {
-      id: 'sensor-monitoring',
-      label: 'Sensor Data Monitoring',
-      shortLabel: 'Sensors',
-      icon: <Activity className="w-3.5 h-3.5" />,
     },
     {
       id: 'production-analysis',
@@ -60,14 +48,26 @@ export const CarbonSubNav: React.FC = () => {
       icon: <Layers className="w-3.5 h-3.5" />,
     },
     {
+      id: 'bill-upload',
+      label: 'Upload Bills',
+      shortLabel: 'Upload Bills',
+      icon: <FileUp className="w-3.5 h-3.5" />,
+    },
+    {
+      id: 'sensor-monitoring',
+      label: 'Sensors & IoT',
+      shortLabel: 'Sensors',
+      icon: <Activity className="w-3.5 h-3.5" />,
+    },
+    {
       id: 'factory-anomalies',
-      label: 'Anomaly Detection',
+      label: 'Factory Anomalies',
       shortLabel: 'Anomalies',
       icon: <AlertOctagon className="w-3.5 h-3.5" />,
     },
     {
       id: 'factory-reports',
-      label: 'Download Reports',
+      label: 'Carbon Reports',
       shortLabel: 'Reports',
       icon: <FileDown className="w-3.5 h-3.5" />,
     },

@@ -67,13 +67,13 @@ const AppRouter: React.FC = () => {
       case 'supply-chain-ledger':
         return <SupplyChainLedgerPage />;
       case 'products':
-        return currentUser.role === 'manufacturer' ? <ProductsBomPage /> : <BusinessDashboardSelectionPage />;
+        return <ProductsBomPage />;
       case 'supplier':
         return <SupplierPortalPage />;
       case 'review':
         return currentUser.role === 'supplier' ? <SupplierPortalPage /> : <ReviewQueuePage />;
       case 'scenarios':
-        return currentUser.role === 'manufacturer' ? <ScenariosPage /> : <BusinessDashboardSelectionPage />;
+        return <ScenariosPage />;
       case 'ledger':
         return <LedgerExplorerPage />;
       case 'reports':

@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import {
+  Activity,
   AlertTriangle,
   ArrowLeft,
   CheckCircle2,
@@ -10,6 +11,7 @@ import {
   RotateCcw,
   ShieldCheck,
   Sparkles,
+  UploadCloud,
 } from 'lucide-react';
 import { CarbonSubNav } from '../components/CarbonSubNav';
 import { useApp } from '../context/AppContext';
@@ -438,6 +440,24 @@ export const UploadBillsPage: React.FC = () => {
           <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-0.5">
             Upload PDF, JPG, PNG, CSV, or XLSX utility bills, verify extracted readings, prevent duplicates, and commit to the SHA-256 ledger.
           </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => setActiveView('sensor-monitoring')}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap"
+          >
+            <Activity className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+            <span>Sensors &amp; IoT Ingestion</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveView('supplier')}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap"
+          >
+            <UploadCloud className="w-3.5 h-3.5 text-teal-600 dark:text-teal-400" />
+            <span>Supplier Activity Portal</span>
+          </button>
         </div>
       </div>
 

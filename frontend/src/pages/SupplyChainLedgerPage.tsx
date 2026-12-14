@@ -17,7 +17,7 @@ import {
   ShieldCheck,
   Truck,
 } from 'lucide-react';
-import { useApp } from '../context/AppContext';
+import { useApp, type SupplyModuleTab } from '../context/AppContext';
 import { verifyLedgerIntegrity } from '../services/ledgerService';
 import {
   getVisibleIncomingDeliveriesForUser,
@@ -37,7 +37,6 @@ import type {
   OutgoingDeliveryStatus,
 } from '../types/domain';
 
-type SupplyModuleTab = 'inventory' | 'procurement' | 'incoming' | 'outgoing' | 'ledger';
 type LedgerCategoryFilter = 'all' | 'procurement' | 'deliveries' | 'inventory' | 'carbon';
 
 const INDUSTRIES: IndustryType[] = [
@@ -78,8 +77,15 @@ const OUTGOING_STATUS_STYLES: Record<OutgoingDeliveryStatus, string> = {
 };
 
 export const SupplyChainLedgerPage: React.FC = () => {
-  const { db, currentUser, setActiveView, pushToast, actions } = useApp();
-  const [activeTab, setActiveTab] = useState<SupplyModuleTab>('inventory');
+  const {
+    db,
+    currentUser,
+    supplyLedgerTab: activeTab,
+    setSupplyLedgerTab: setActiveTab,
+    setActiveView,
+    pushToast,
+    actions,
+  } = useApp();
   const [searchTerm, setSearchTerm] = useState('');
 
   // Modal toggles
@@ -631,8 +637,52 @@ export const SupplyChainLedgerPage: React.FC = () => {
         </section>
       )}
 
-      {/* MODULE B: RAW MATERIAL PROCUREMENT */}
+      {/* MODULE B: SUPPLIER RECORDS & RAW MATERIAL PROCUREMENT */}
       {activeTab === 'procurement' && (
+        <div className="space-y-4">
+          {/* Registered Suppliers Overview */}
+          <section className="rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-3">
+              <div>
+                <h2 className="text-sm font-semibold text-slate-900 dark:text-white">
+                  Registered Supplier Partners ({suppliers.length})
+                </h2>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  Verified raw material and component suppliers linked to procurements and deliveries
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setActiveView('supplier')}
+                className="text-xs font-medium text-sky-700 dark:text-sky-400 hover:underline whitespace-nowrap self-start sm:self-auto"
+              >
+                Open Supplier Activity Portal →
+              </button>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+              {suppliers.map((sup) => {
+                const procCount = procurements.filter((p) => p.supplierOrgId === sup.id).length;
+                const delCount = incomingDeliveries.filter((d) => d.supplierOrgId === sup.id).length;
+                return (
+                  <div
+                    key={sup.id}
+                    className="p-3.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-800/30"
+                  >
+                    <p className="text-xs font-semibold text-slate-900 dark:text-white truncate">
+                      {sup.name}
+                    </p>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 truncate">
+                      {sup.industryFocus ?? 'Industrial'} · {sup.region}
+                    </p>
+                    <p className="text-[11px] font-mono tabular-nums text-slate-600 dark:text-slate-300 mt-2">
+                      {procCount} procurements · {delCount} deliveries
+                    </p>
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+
         <section className="rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 overflow-hidden">
           <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
@@ -725,6 +775,7 @@ export const SupplyChainLedgerPage: React.FC = () => {
             </div>
           )}
         </section>
+        </div>
       )}
 
       {/* MODULE C: INCOMING DELIVERIES */}
