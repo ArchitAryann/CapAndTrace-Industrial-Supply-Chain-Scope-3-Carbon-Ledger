@@ -5,12 +5,18 @@ import {
   addOrganizationAndUser,
   authenticateBusinessUser,
   createBatchForProduct,
+  createCustomProductionStage,
+  createFactoryFacility,
+  createFactoryMachine,
   createProductAndInitialBatch,
+  createProductionDepartment,
   deleteBomComponent,
   getVisibleBatchesForUser,
   getVisibleProductsForUser,
+  importSensorReadingsBatch,
   loadOrSeedDatabase,
   markAllNotificationsRead,
+  recordFactoryProductionLog,
   recordIncomingDelivery,
   recordOutgoingDelivery,
   recordProductInventory,
@@ -18,12 +24,16 @@ import {
   registerBusinessAccount,
   requestEvidenceForAnomalyFlag,
   resetDatabaseToSeed,
+  reverseAndCorrectFactoryCalculation,
+  saveGeneratedFactoryReport,
   saveScenarioToDb,
+  saveVerifiedUtilityBill,
   submitComponentActivityData,
   tamperLedgerEventForDemo,
   toggleFactorDeprecated,
   transitionSubmissionStatus,
   updateAdminThresholds,
+  updateFactoryAnomalyStatus,
   updateIncomingDeliveryStatus,
   updateIndustryTemplate,
   updateInventoryStockOrStatus,
@@ -37,7 +47,16 @@ import type {
   DataSourceType,
   EmissionFactor,
   EvidenceFile,
+  ExtractedBillData,
+  FactoryAnomalyRecord,
+  FactoryAnomalyStatus,
+  FactoryBillCategory,
+  FactoryEmissionCalculation,
+  FactoryFacility,
+  FactoryMachine,
+  FactoryProductionRecord,
   GasBreakdown,
+  GeneratedFactoryReport,
   IncomingDelivery,
   IncomingDeliveryStatus,
   IndustryTemplate,
@@ -47,16 +66,26 @@ import type {
   OutgoingDeliveryStatus,
   Product,
   ProductInventoryRecord,
+  ProductionDepartment,
+  ProductionStageConfig,
   RawMaterialProcurement,
   Scenario,
+  SensorType,
   Submission,
   SubmissionStatus,
   User,
+  UtilityBillRecord,
 } from '../types/domain';
 
 export type NavView =
   | 'business-home'
   | 'dashboard'
+  | 'factory-overview'
+  | 'bill-upload'
+  | 'sensor-monitoring'
+  | 'production-analysis'
+  | 'factory-anomalies'
+  | 'factory-reports'
   | 'supply-chain-ledger'
   | 'products'
   | 'supplier'
@@ -250,6 +279,108 @@ interface AppContextValue {
       status: OutgoingDeliveryStatus;
     }) => Promise<OutgoingDelivery | null>;
     updateOutgoingStatus: (deliveryId: string, status: OutgoingDeliveryStatus) => Promise<boolean>;
+    createFactory: (input: {
+      name: string;
+      code: string;
+      location: string;
+      region: string;
+      gridFactorId: string;
+      industry: Product['industry'];
+      operatingHoursPerDay: number;
+    }) => FactoryFacility | null;
+    createDepartment: (input: {
+      factoryId: string;
+      name: string;
+      code: string;
+      managerName: string;
+    }) => ProductionDepartment | null;
+    addCustomStage: (input: {
+      factoryId: string;
+      name: string;
+      description: string;
+      targetCo2ePerUnit?: number;
+    }) => ProductionStageConfig | null;
+    createMachine: (input: {
+      factoryId: string;
+      departmentId: string;
+      stageId: string;
+      name: string;
+      code: string;
+      machineType: string;
+      ratedPowerKw: number;
+      fuelType: FactoryBillCategory;
+      baselineKwhPerHour: number;
+      baselineFuelPerHour: number;
+    }) => FactoryMachine | null;
+    saveUtilityBill: (input: {
+      factoryId: string;
+      departmentId: string;
+      stageId: string;
+      machineId?: string;
+      productId?: string;
+      billCategory: FactoryBillCategory;
+      providerName: string;
+      fileName: string;
+      fileType: string;
+      fileSizeBytes: number;
+      fileSha256: string;
+      extractionMethod: UtilityBillRecord['extractionMethod'];
+      extractionConfidence: number;
+      extractedData: ExtractedBillData;
+      verifiedData: ExtractedBillData;
+      overrideFactorId?: string;
+      confirmDuplicate?: boolean;
+      duplicateOfBillId?: string;
+      duplicateWarning?: string;
+    }) => Promise<{
+      bill: UtilityBillRecord;
+      calculation: FactoryEmissionCalculation;
+      anomalies: FactoryAnomalyRecord[];
+    } | null>;
+    reverseCalculation: (input: {
+      calculationId: string;
+      correctedQuantity: number;
+      correctedUnit: string;
+      reason: string;
+      overrideFactorId?: string;
+    }) => Promise<boolean>;
+    importSensorBatch: (input: {
+      factoryId: string;
+      departmentId: string;
+      stageId: string;
+      machineId?: string;
+      sensorId?: string;
+      newSensorName?: string;
+      newSensorCode?: string;
+      sensorType: SensorType;
+      dataOrigin: 'Historical / Imported' | 'IoT Webhook';
+      readings: Array<{ timestamp: string; value: number; unit: string }>;
+    }) => Promise<{
+      importedCount: number;
+      skippedDuplicateCount: number;
+      anomalies: FactoryAnomalyRecord[];
+      calculation?: FactoryEmissionCalculation;
+    } | null>;
+    recordProductionLog: (input: {
+      factoryId: string;
+      departmentId: string;
+      stageId: string;
+      machineId?: string;
+      productId?: string;
+      recordDate: string;
+      quantityProduced: number;
+      unit: string;
+      operatingHours: number;
+      seasonalFactor: FactoryProductionRecord['seasonalFactor'];
+      notes?: string;
+    }) => FactoryProductionRecord | null;
+    updateFactoryAnomaly: (input: {
+      anomalyId: string;
+      status: FactoryAnomalyStatus;
+      assignedTo?: string;
+      resolutionNotes?: string;
+    }) => Promise<boolean>;
+    saveFactoryReport: (report: GeneratedFactoryReport) => Promise<void>;
   };
 }
 
@@ -922,6 +1053,240 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     [db, currentUser, pushToast]
   );
 
+  const createFactoryAction = useCallback(
+    (input: {
+      name: string;
+      code: string;
+      location: string;
+      region: string;
+      gridFactorId: string;
+      industry: Product['industry'];
+      operatingHoursPerDay: number;
+    }) => {
+      if (!db || !currentUser) return null;
+      const res = createFactoryFacility(db, currentUser, input);
+      setDb(res.db);
+      pushToast({
+        title: 'Factory facility added',
+        message: `${res.factory.name} initialized with 9 standard production stages.`,
+        type: 'success',
+      });
+      return res.factory;
+    },
+    [db, currentUser, pushToast]
+  );
+
+  const createDepartmentAction = useCallback(
+    (input: { factoryId: string; name: string; code: string; managerName: string }) => {
+      if (!db || !currentUser) return null;
+      const res = createProductionDepartment(db, currentUser, input);
+      setDb(res.db);
+      pushToast({ title: 'Department added', message: res.department.name, type: 'success' });
+      return res.department;
+    },
+    [db, currentUser, pushToast]
+  );
+
+  const addCustomStageAction = useCallback(
+    (input: { factoryId: string; name: string; description: string; targetCo2ePerUnit?: number }) => {
+      if (!db || !currentUser) return null;
+      const res = createCustomProductionStage(db, currentUser, input);
+      setDb(res.db);
+      pushToast({
+        title: 'Custom production stage added',
+        message: res.stage.name,
+        type: 'success',
+      });
+      return res.stage;
+    },
+    [db, currentUser, pushToast]
+  );
+
+  const createMachineAction = useCallback(
+    (input: {
+      factoryId: string;
+      departmentId: string;
+      stageId: string;
+      name: string;
+      code: string;
+      machineType: string;
+      ratedPowerKw: number;
+      fuelType: FactoryBillCategory;
+      baselineKwhPerHour: number;
+      baselineFuelPerHour: number;
+    }) => {
+      if (!db || !currentUser) return null;
+      const res = createFactoryMachine(db, currentUser, input);
+      setDb(res.db);
+      pushToast({ title: 'Machine registered', message: `${res.machine.name} (${res.machine.code})`, type: 'success' });
+      return res.machine;
+    },
+    [db, currentUser, pushToast]
+  );
+
+  const saveUtilityBillAction = useCallback(
+    async (input: {
+      factoryId: string;
+      departmentId: string;
+      stageId: string;
+      machineId?: string;
+      productId?: string;
+      billCategory: FactoryBillCategory;
+      providerName: string;
+      fileName: string;
+      fileType: string;
+      fileSizeBytes: number;
+      fileSha256: string;
+      extractionMethod: UtilityBillRecord['extractionMethod'];
+      extractionConfidence: number;
+      extractedData: ExtractedBillData;
+      verifiedData: ExtractedBillData;
+      overrideFactorId?: string;
+      confirmDuplicate?: boolean;
+      duplicateOfBillId?: string;
+      duplicateWarning?: string;
+    }) => {
+      if (!db || !currentUser) return null;
+      const res = await saveVerifiedUtilityBill(db, currentUser, input);
+      setDb(res.db);
+      pushToast({
+        title: `Bill verified · ${res.calculation.co2eKg.toFixed(1)} kg CO2e`,
+        message:
+          res.anomalies.length > 0
+            ? `${res.calculation.scope} recorded in SHA-256 ledger · ${res.anomalies.length} anomaly flagged.`
+            : `${res.calculation.scope} emission calculation chained to ledger.`,
+        type: res.anomalies.length > 0 ? 'warning' : 'success',
+      });
+      return {
+        bill: res.bill,
+        calculation: res.calculation,
+        anomalies: res.anomalies,
+      };
+    },
+    [db, currentUser, pushToast]
+  );
+
+  const reverseCalculationAction = useCallback(
+    async (input: {
+      calculationId: string;
+      correctedQuantity: number;
+      correctedUnit: string;
+      reason: string;
+      overrideFactorId?: string;
+    }) => {
+      if (!db || !currentUser) return false;
+      const res = await reverseAndCorrectFactoryCalculation(db, currentUser, input);
+      if (res.error) {
+        pushToast({ title: 'Reversal error', message: res.error, type: 'error' });
+        return false;
+      }
+      setDb(res.db);
+      pushToast({
+        title: 'Calculation reversed & corrected',
+        message: 'Original entry preserved; reversal + corrected entry sealed in SHA-256 ledger.',
+        type: 'success',
+      });
+      return true;
+    },
+    [db, currentUser, pushToast]
+  );
+
+  const importSensorBatchAction = useCallback(
+    async (input: {
+      factoryId: string;
+      departmentId: string;
+      stageId: string;
+      machineId?: string;
+      sensorId?: string;
+      newSensorName?: string;
+      newSensorCode?: string;
+      sensorType: SensorType;
+      dataOrigin: 'Historical / Imported' | 'IoT Webhook';
+      readings: Array<{ timestamp: string; value: number; unit: string }>;
+    }) => {
+      if (!db || !currentUser) return null;
+      const res = await importSensorReadingsBatch(db, currentUser, input);
+      setDb(res.db);
+      pushToast({
+        title: `Imported ${res.importedCount} sensor readings`,
+        message: `${res.skippedDuplicateCount} duplicates skipped · ${res.anomalies.length} anomalies detected.`,
+        type: res.anomalies.length > 0 ? 'warning' : 'success',
+      });
+      return {
+        importedCount: res.importedCount,
+        skippedDuplicateCount: res.skippedDuplicateCount,
+        anomalies: res.anomalies,
+        calculation: res.calculation,
+      };
+    },
+    [db, currentUser, pushToast]
+  );
+
+  const recordProductionLogAction = useCallback(
+    (input: {
+      factoryId: string;
+      departmentId: string;
+      stageId: string;
+      machineId?: string;
+      productId?: string;
+      recordDate: string;
+      quantityProduced: number;
+      unit: string;
+      operatingHours: number;
+      seasonalFactor: FactoryProductionRecord['seasonalFactor'];
+      notes?: string;
+    }) => {
+      if (!db || !currentUser) return null;
+      const res = recordFactoryProductionLog(db, currentUser, input);
+      setDb(res.db);
+      pushToast({
+        title: 'Production volume recorded',
+        message: `${res.record.quantityProduced} ${res.record.unit} logged for intensity analysis.`,
+        type: 'success',
+      });
+      return res.record;
+    },
+    [db, currentUser, pushToast]
+  );
+
+  const updateFactoryAnomalyAction = useCallback(
+    async (input: {
+      anomalyId: string;
+      status: FactoryAnomalyStatus;
+      assignedTo?: string;
+      resolutionNotes?: string;
+    }) => {
+      if (!db || !currentUser) return false;
+      const res = await updateFactoryAnomalyStatus(db, currentUser, input);
+      if (res.error) {
+        pushToast({ title: 'Update failed', message: res.error, type: 'error' });
+        return false;
+      }
+      setDb(res.db);
+      pushToast({
+        title: `Anomaly marked ${input.status}`,
+        message: 'Status transition chained to SHA-256 ledger.',
+        type: 'success',
+      });
+      return true;
+    },
+    [db, currentUser, pushToast]
+  );
+
+  const saveFactoryReportAction = useCallback(
+    async (report: GeneratedFactoryReport) => {
+      if (!db || !currentUser) return;
+      const next = await saveGeneratedFactoryReport(db, currentUser, report);
+      setDb(next);
+      pushToast({
+        title: `Report ${report.id} archived`,
+        message: `${report.format} snapshot saved & recorded on ledger.`,
+        type: 'success',
+      });
+    },
+    [db, currentUser, pushToast]
+  );
+
   return (
     <AppContext.Provider
       value={{
@@ -973,6 +1338,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           updateIncomingStatus: updateIncomingStatusAction,
           recordOutgoingDelivery: recordOutgoingDeliveryAction,
           updateOutgoingStatus: updateOutgoingStatusAction,
+          createFactory: createFactoryAction,
+          createDepartment: createDepartmentAction,
+          addCustomStage: addCustomStageAction,
+          createMachine: createMachineAction,
+          saveUtilityBill: saveUtilityBillAction,
+          reverseCalculation: reverseCalculationAction,
+          importSensorBatch: importSensorBatchAction,
+          recordProductionLog: recordProductionLogAction,
+          updateFactoryAnomaly: updateFactoryAnomalyAction,
+          saveFactoryReport: saveFactoryReportAction,
         },
       }}
     >

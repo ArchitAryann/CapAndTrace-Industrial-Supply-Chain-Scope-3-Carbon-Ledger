@@ -5,7 +5,28 @@ import {
   SEED_PRODUCT_INVENTORY,
   SEED_RAW_MATERIAL_PROCUREMENTS,
 } from '../../../database/seeds/seed';
+import {
+  FACTORY_ADDITIONAL_EMISSION_FACTORS,
+  SEED_FACTORIES,
+  SEED_FACTORY_ANOMALIES,
+  SEED_FACTORY_CALCULATIONS,
+  SEED_FACTORY_MACHINES,
+  SEED_FACTORY_PRODUCTION_RECORDS,
+  SEED_GENERATED_REPORTS,
+  SEED_PRODUCTION_DEPARTMENTS,
+  SEED_PRODUCTION_STAGES,
+  SEED_SENSOR_DEVICES,
+  SEED_SENSOR_READINGS,
+  SEED_UTILITY_BILLS,
+} from '../../../database/seeds/factorySeed';
 import { detectAnomalies } from './anomalyEngine';
+import { evaluateBillAnomalies, evaluateSensorBatchAnomalies } from './factoryAnomalyEngine';
+import {
+  computeFactoryEmissionCalculation,
+  mapSensorTypeToBillCategory,
+  normalizeEnergyQuantity,
+  selectFactoryEmissionFactor,
+} from './factoryCalculationEngine';
 import {
   calculateDataQualityScore,
   calculateSubmissionLines,
@@ -30,7 +51,16 @@ import type {
   DataSourceType,
   EmissionFactor,
   EvidenceFile,
+  ExtractedBillData,
+  FactoryAnomalyRecord,
+  FactoryAnomalyStatus,
+  FactoryBillCategory,
+  FactoryEmissionCalculation,
+  FactoryFacility,
+  FactoryMachine,
+  FactoryProductionRecord,
   GasBreakdown,
+  GeneratedFactoryReport,
   IncomingDelivery,
   IncomingDeliveryStatus,
   IndustryTemplate,
@@ -41,11 +71,17 @@ import type {
   OutgoingDeliveryStatus,
   Product,
   ProductInventoryRecord,
+  ProductionDepartment,
+  ProductionStageConfig,
   RawMaterialProcurement,
   Scenario,
+  SensorDevice,
+  SensorReadingRecord,
+  SensorType,
   Submission,
   SubmissionStatus,
   User,
+  UtilityBillRecord,
 } from '../types/domain';
 
 const STORAGE_KEY = 'capandtrace_db_v1';
@@ -111,6 +147,56 @@ export async function loadOrSeedDatabase(): Promise<CapAndTraceDatabase> {
         if (!Array.isArray(parsed.outgoingDeliveries)) {
           parsed.outgoingDeliveries = SEED_OUTGOING_DELIVERIES;
           needsSave = true;
+        }
+        if (!Array.isArray(parsed.factories)) {
+          parsed.factories = SEED_FACTORIES;
+          needsSave = true;
+        }
+        if (!Array.isArray(parsed.productionDepartments)) {
+          parsed.productionDepartments = SEED_PRODUCTION_DEPARTMENTS;
+          needsSave = true;
+        }
+        if (!Array.isArray(parsed.productionStages)) {
+          parsed.productionStages = SEED_PRODUCTION_STAGES;
+          needsSave = true;
+        }
+        if (!Array.isArray(parsed.factoryMachines)) {
+          parsed.factoryMachines = SEED_FACTORY_MACHINES;
+          needsSave = true;
+        }
+        if (!Array.isArray(parsed.utilityBills)) {
+          parsed.utilityBills = SEED_UTILITY_BILLS;
+          needsSave = true;
+        }
+        if (!Array.isArray(parsed.sensorDevices)) {
+          parsed.sensorDevices = SEED_SENSOR_DEVICES;
+          needsSave = true;
+        }
+        if (!Array.isArray(parsed.sensorReadings)) {
+          parsed.sensorReadings = SEED_SENSOR_READINGS;
+          needsSave = true;
+        }
+        if (!Array.isArray(parsed.factoryCalculations)) {
+          parsed.factoryCalculations = SEED_FACTORY_CALCULATIONS;
+          needsSave = true;
+        }
+        if (!Array.isArray(parsed.factoryProductionRecords)) {
+          parsed.factoryProductionRecords = SEED_FACTORY_PRODUCTION_RECORDS;
+          needsSave = true;
+        }
+        if (!Array.isArray(parsed.factoryAnomalies)) {
+          parsed.factoryAnomalies = SEED_FACTORY_ANOMALIES;
+          needsSave = true;
+        }
+        if (!Array.isArray(parsed.generatedReports)) {
+          parsed.generatedReports = SEED_GENERATED_REPORTS;
+          needsSave = true;
+        }
+        for (const extraFactor of FACTORY_ADDITIONAL_EMISSION_FACTORS) {
+          if (!parsed.emissionFactors.some((f) => f.id === extraFactor.id)) {
+            parsed.emissionFactors.push(extraFactor);
+            needsSave = true;
+          }
         }
         // Merge second seeded business if upgrading from v1 localStorage
         if (!parsed.organizations.some((o) => o.id === 'org-mfg-novagrid')) {
@@ -1975,4 +2061,1013 @@ export async function updateOutgoingDeliveryStatus(
   saveDatabase(nextDb);
   return { db: nextDb };
 }
+
+// ============================================================================
+// Factory Carbon Monitoring, Utility Bills, Sensors, Anomalies & Reports
+// ============================================================================
+
+export function getVisibleFactoriesForUser(
+  db: CapAndTraceDatabase,
+  user: User
+): FactoryFacility[] {
+  if (user.role === 'auditor' || user.role === 'admin') return db.factories;
+  if (user.role === 'public') return [];
+  return db.factories.filter((f) => f.ownerOrgId === user.organizationId);
+}
+
+export function getVisibleDepartmentsForUser(
+  db: CapAndTraceDatabase,
+  user: User
+): ProductionDepartment[] {
+  if (user.role === 'auditor' || user.role === 'admin') return db.productionDepartments;
+  if (user.role === 'public') return [];
+  return db.productionDepartments.filter((d) => d.ownerOrgId === user.organizationId);
+}
+
+export function getVisibleStagesForUser(
+  db: CapAndTraceDatabase,
+  user: User
+): ProductionStageConfig[] {
+  if (user.role === 'auditor' || user.role === 'admin') return db.productionStages;
+  if (user.role === 'public') return [];
+  return db.productionStages.filter((s) => s.ownerOrgId === user.organizationId);
+}
+
+export function getVisibleMachinesForUser(
+  db: CapAndTraceDatabase,
+  user: User
+): FactoryMachine[] {
+  if (user.role === 'auditor' || user.role === 'admin') return db.factoryMachines;
+  if (user.role === 'public') return [];
+  return db.factoryMachines.filter((m) => m.ownerOrgId === user.organizationId);
+}
+
+export function getVisibleUtilityBillsForUser(
+  db: CapAndTraceDatabase,
+  user: User
+): UtilityBillRecord[] {
+  if (user.role === 'auditor' || user.role === 'admin') return db.utilityBills;
+  if (user.role === 'public') return [];
+  return db.utilityBills.filter((b) => b.ownerOrgId === user.organizationId);
+}
+
+export function getVisibleSensorDevicesForUser(
+  db: CapAndTraceDatabase,
+  user: User
+): SensorDevice[] {
+  if (user.role === 'auditor' || user.role === 'admin') return db.sensorDevices;
+  if (user.role === 'public') return [];
+  return db.sensorDevices.filter((s) => s.ownerOrgId === user.organizationId);
+}
+
+export function getVisibleSensorReadingsForUser(
+  db: CapAndTraceDatabase,
+  user: User
+): SensorReadingRecord[] {
+  if (user.role === 'auditor' || user.role === 'admin') return db.sensorReadings;
+  if (user.role === 'public') return [];
+  return db.sensorReadings.filter((r) => r.ownerOrgId === user.organizationId);
+}
+
+export function getVisibleFactoryCalculationsForUser(
+  db: CapAndTraceDatabase,
+  user: User
+): FactoryEmissionCalculation[] {
+  if (user.role === 'auditor' || user.role === 'admin') return db.factoryCalculations;
+  if (user.role === 'public') return [];
+  return db.factoryCalculations.filter((c) => c.ownerOrgId === user.organizationId);
+}
+
+export function getVisibleProductionRecordsForUser(
+  db: CapAndTraceDatabase,
+  user: User
+): FactoryProductionRecord[] {
+  if (user.role === 'auditor' || user.role === 'admin') return db.factoryProductionRecords;
+  if (user.role === 'public') return [];
+  return db.factoryProductionRecords.filter((p) => p.ownerOrgId === user.organizationId);
+}
+
+export function getVisibleFactoryAnomaliesForUser(
+  db: CapAndTraceDatabase,
+  user: User
+): FactoryAnomalyRecord[] {
+  if (user.role === 'auditor' || user.role === 'admin') return db.factoryAnomalies;
+  if (user.role === 'public') return [];
+  return db.factoryAnomalies.filter((a) => a.ownerOrgId === user.organizationId);
+}
+
+export function getVisibleGeneratedReportsForUser(
+  db: CapAndTraceDatabase,
+  user: User
+): GeneratedFactoryReport[] {
+  if (user.role === 'auditor' || user.role === 'admin') return db.generatedReports;
+  if (user.role === 'public') return [];
+  return db.generatedReports.filter((r) => r.ownerOrgId === user.organizationId);
+}
+
+export function createFactoryFacility(
+  db: CapAndTraceDatabase,
+  actor: User,
+  input: {
+    name: string;
+    code: string;
+    location: string;
+    region: string;
+    gridFactorId: string;
+    industry: Product['industry'];
+    operatingHoursPerDay: number;
+  }
+): { db: CapAndTraceDatabase; factory: FactoryFacility; stages: ProductionStageConfig[]; department: ProductionDepartment } {
+  const facId = `fac-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
+  const factory: FactoryFacility = {
+    id: facId,
+    ownerOrgId: actor.organizationId,
+    name: input.name.trim(),
+    code: input.code.trim().toUpperCase(),
+    location: input.location.trim(),
+    region: input.region.trim() || 'India',
+    gridFactorId: input.gridFactorId || 'ef-elec-in-v1',
+    industry: input.industry,
+    operatingHoursPerDay: Math.max(1, input.operatingHoursPerDay || 16),
+    createdAt: new Date().toISOString(),
+  };
+
+  const department: ProductionDepartment = {
+    id: `dept-${Date.now()}-main`,
+    ownerOrgId: actor.organizationId,
+    factoryId: facId,
+    name: 'Main Production Operations',
+    code: 'DEPT-MAIN',
+    managerName: actor.name,
+  };
+
+  const stdNames = [
+    'Raw Material Processing',
+    'Manufacturing',
+    'Machining',
+    'Assembly',
+    'Heating / Cooling',
+    'Packaging',
+    'Testing',
+    'Warehouse / Storage',
+    'Other',
+  ];
+  const stages: ProductionStageConfig[] = stdNames.map((sName, idx) => ({
+    id: `stage-${Date.now()}-${idx + 1}`,
+    ownerOrgId: actor.organizationId,
+    factoryId: facId,
+    name: sName,
+    sequenceOrder: idx + 1,
+    isCustom: false,
+    description: `Standard factory production stage: ${sName}`,
+  }));
+
+  const nextDb: CapAndTraceDatabase = {
+    ...db,
+    factories: [...db.factories, factory],
+    productionDepartments: [...db.productionDepartments, department],
+    productionStages: [...db.productionStages, ...stages],
+    auditLogs: [
+      createWorkflowAuditLog({
+        actor,
+        action: 'FACTORY_CREATED',
+        entityType: 'FactoryFacility',
+        entityId: facId,
+        summary: `Created factory facility "${factory.name}" (${factory.code}) with 9 standard stages.`,
+      }),
+      ...db.auditLogs,
+    ],
+  };
+  saveDatabase(nextDb);
+  return { db: nextDb, factory, stages, department };
+}
+
+export function createProductionDepartment(
+  db: CapAndTraceDatabase,
+  actor: User,
+  input: { factoryId: string; name: string; code: string; managerName: string }
+): { db: CapAndTraceDatabase; department: ProductionDepartment } {
+  const department: ProductionDepartment = {
+    id: `dept-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+    ownerOrgId: actor.organizationId,
+    factoryId: input.factoryId,
+    name: input.name.trim(),
+    code: input.code.trim().toUpperCase(),
+    managerName: input.managerName.trim() || actor.name,
+  };
+  const nextDb: CapAndTraceDatabase = {
+    ...db,
+    productionDepartments: [...db.productionDepartments, department],
+  };
+  saveDatabase(nextDb);
+  return { db: nextDb, department };
+}
+
+export function createCustomProductionStage(
+  db: CapAndTraceDatabase,
+  actor: User,
+  input: { factoryId: string; name: string; description: string; targetCo2ePerUnit?: number }
+): { db: CapAndTraceDatabase; stage: ProductionStageConfig } {
+  const existingForFac = db.productionStages.filter((s) => s.factoryId === input.factoryId);
+  const stage: ProductionStageConfig = {
+    id: `stage-custom-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+    ownerOrgId: actor.organizationId,
+    factoryId: input.factoryId,
+    name: input.name.trim(),
+    sequenceOrder: existingForFac.length + 1,
+    isCustom: true,
+    description: input.description.trim() || 'Custom factory production stage',
+    targetCo2ePerUnit: input.targetCo2ePerUnit,
+  };
+  const nextDb: CapAndTraceDatabase = {
+    ...db,
+    productionStages: [...db.productionStages, stage],
+    auditLogs: [
+      createWorkflowAuditLog({
+        actor,
+        action: 'CUSTOM_STAGE_CREATED',
+        entityType: 'ProductionStageConfig',
+        entityId: stage.id,
+        summary: `Added custom production stage "${stage.name}".`,
+      }),
+      ...db.auditLogs,
+    ],
+  };
+  saveDatabase(nextDb);
+  return { db: nextDb, stage };
+}
+
+export function createFactoryMachine(
+  db: CapAndTraceDatabase,
+  actor: User,
+  input: {
+    factoryId: string;
+    departmentId: string;
+    stageId: string;
+    name: string;
+    code: string;
+    machineType: string;
+    ratedPowerKw: number;
+    fuelType: FactoryBillCategory;
+    baselineKwhPerHour: number;
+    baselineFuelPerHour: number;
+  }
+): { db: CapAndTraceDatabase; machine: FactoryMachine } {
+  const machine: FactoryMachine = {
+    id: `mach-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+    ownerOrgId: actor.organizationId,
+    factoryId: input.factoryId,
+    departmentId: input.departmentId,
+    stageId: input.stageId,
+    name: input.name.trim(),
+    code: input.code.trim().toUpperCase(),
+    machineType: input.machineType.trim() || 'Industrial Equipment',
+    ratedPowerKw: input.ratedPowerKw,
+    fuelType: input.fuelType,
+    baselineKwhPerHour: input.baselineKwhPerHour,
+    baselineFuelPerHour: input.baselineFuelPerHour,
+    status: 'Operational',
+  };
+  const nextDb: CapAndTraceDatabase = {
+    ...db,
+    factoryMachines: [...db.factoryMachines, machine],
+  };
+  saveDatabase(nextDb);
+  return { db: nextDb, machine };
+}
+
+export function checkBillDuplicateCandidate(
+  db: CapAndTraceDatabase,
+  ownerOrgId: string,
+  candidate: {
+    fileSha256: string;
+    billNumber: string;
+    providerName: string;
+    factoryId: string;
+    stageId: string;
+    billCategory: FactoryBillCategory;
+    billingPeriodStart: string;
+    billingPeriodEnd: string;
+  }
+): { duplicateOf?: UtilityBillRecord; reason?: string } {
+  const orgBills = db.utilityBills.filter((b) => b.ownerOrgId === ownerOrgId);
+  const byHash = orgBills.find((b) => b.fileSha256 === candidate.fileSha256);
+  if (byHash) {
+    return {
+      duplicateOf: byHash,
+      reason: `Exact file hash (SHA-256) matches previously uploaded bill "${byHash.fileName}" (${byHash.billNumber || byHash.id}).`,
+    };
+  }
+  if (candidate.billNumber.trim()) {
+    const byNum = orgBills.find(
+      (b) =>
+        b.billNumber.trim().toLowerCase() === candidate.billNumber.trim().toLowerCase() &&
+        b.providerName.trim().toLowerCase() === candidate.providerName.trim().toLowerCase()
+    );
+    if (byNum) {
+      return {
+        duplicateOf: byNum,
+        reason: `Bill number "${candidate.billNumber}" from ${candidate.providerName} already exists in the ledger (${byNum.billingPeriodStart}–${byNum.billingPeriodEnd}).`,
+      };
+    }
+  }
+  const byWindow = orgBills.find(
+    (b) =>
+      b.factoryId === candidate.factoryId &&
+      b.stageId === candidate.stageId &&
+      b.billCategory === candidate.billCategory &&
+      candidate.billingPeriodStart <= b.billingPeriodEnd &&
+      candidate.billingPeriodEnd >= b.billingPeriodStart
+  );
+  if (byWindow) {
+    return {
+      duplicateOf: byWindow,
+      reason: `Overlaps existing ${byWindow.billCategory} bill "${byWindow.billNumber || byWindow.fileName}" (${byWindow.billingPeriodStart}–${byWindow.billingPeriodEnd}) for the same factory & production stage.`,
+    };
+  }
+  return {};
+}
+
+export async function saveVerifiedUtilityBill(
+  db: CapAndTraceDatabase,
+  actor: User,
+  input: {
+    factoryId: string;
+    departmentId: string;
+    stageId: string;
+    machineId?: string;
+    productId?: string;
+    billCategory: FactoryBillCategory;
+    providerName: string;
+    fileName: string;
+    fileType: string;
+    fileSizeBytes: number;
+    fileSha256: string;
+    extractionMethod: UtilityBillRecord['extractionMethod'];
+    extractionConfidence: number;
+    extractedData: ExtractedBillData;
+    verifiedData: ExtractedBillData;
+    overrideFactorId?: string;
+    confirmDuplicate?: boolean;
+    duplicateOfBillId?: string;
+    duplicateWarning?: string;
+  }
+): Promise<{
+  db: CapAndTraceDatabase;
+  bill: UtilityBillRecord;
+  calculation: FactoryEmissionCalculation;
+  anomalies: FactoryAnomalyRecord[];
+}> {
+  const now = new Date().toISOString();
+  const billId = `bill-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
+  const calcId = `fcalc-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
+  const factory = db.factories.find((f) => f.id === input.factoryId);
+  const stage = db.productionStages.find((s) => s.id === input.stageId);
+  const factor = selectFactoryEmissionFactor(
+    db.emissionFactors,
+    input.billCategory,
+    input.verifiedData.consumptionUnit,
+    factory,
+    input.overrideFactorId
+  );
+
+  const wasEdited =
+    input.extractedData.totalConsumption !== input.verifiedData.totalConsumption ||
+    input.extractedData.consumptionUnit !== input.verifiedData.consumptionUnit ||
+    input.extractedData.billNumber !== input.verifiedData.billNumber;
+
+  const bill: UtilityBillRecord = {
+    id: billId,
+    ownerOrgId: actor.organizationId,
+    factoryId: input.factoryId,
+    departmentId: input.departmentId,
+    stageId: input.stageId,
+    machineId: input.machineId || undefined,
+    billCategory: input.billCategory,
+    providerName: input.providerName.trim() || input.verifiedData.providerName.trim() || 'Utility Provider',
+    billNumber: input.verifiedData.billNumber.trim() || `BILL-${Date.now().toString().slice(-6)}`,
+    billingDate: input.verifiedData.billingDate || input.verifiedData.billingPeriodEnd || now.slice(0, 10),
+    billingPeriodStart: input.verifiedData.billingPeriodStart || input.verifiedData.billingDate || now.slice(0, 10),
+    billingPeriodEnd: input.verifiedData.billingPeriodEnd || input.verifiedData.billingDate || now.slice(0, 10),
+    fileName: input.fileName,
+    fileType: input.fileType,
+    fileSizeBytes: input.fileSizeBytes,
+    fileSha256: input.fileSha256,
+    extractionMethod: input.extractionMethod,
+    extractionConfidence: input.extractionConfidence,
+    extractedData: input.extractedData,
+    verifiedData: input.verifiedData,
+    duplicateWarning: input.duplicateWarning,
+    duplicateOfBillId: input.duplicateOfBillId,
+    isDuplicateConfirmed: input.confirmDuplicate,
+    verificationStatus: input.confirmDuplicate ? 'Duplicate Flagged' : wasEdited ? 'Corrected' : 'Verified',
+    measurementType: 'Verified Measurement',
+    emissionCalculationId: calcId,
+    uploadedByUserId: actor.id,
+    uploadedAt: now,
+  };
+
+  const calculationDraft = computeFactoryEmissionCalculation({
+    id: calcId,
+    ownerOrgId: actor.organizationId,
+    sourceType: 'Bill',
+    sourceRecordId: billId,
+    sourceReference: bill.billNumber,
+    factoryId: input.factoryId,
+    departmentId: input.departmentId,
+    stageId: input.stageId,
+    machineId: input.machineId || undefined,
+    productId: input.productId || undefined,
+    billingOrReadingDate: bill.billingDate,
+    periodStart: bill.billingPeriodStart,
+    periodEnd: bill.billingPeriodEnd,
+    energyCategory: input.billCategory,
+    rawQuantity: input.verifiedData.totalConsumption,
+    rawUnit: input.verifiedData.consumptionUnit,
+    factor,
+    measurementQuality: 'Verified Measurement',
+    ledgerEventId: '',
+    existingCalculations: db.factoryCalculations,
+  });
+
+  const ledgerEvent = await createLedgerEvent(db.ledgerEvents, {
+    batchId: input.factoryId,
+    componentId: billId,
+    supplierId: actor.organizationId,
+    eventType: 'BillEmissionRecorded',
+    payload: {
+      billId,
+      billNumber: bill.billNumber,
+      providerName: bill.providerName,
+      category: bill.billCategory,
+      scope: calculationDraft.scope,
+      rawConsumption: calculationDraft.activityQuantity,
+      rawUnit: calculationDraft.activityUnit,
+      normalizedQuantity: calculationDraft.normalizedQuantity,
+      normalizedUnit: calculationDraft.normalizedUnit,
+      factorId: factor.id,
+      factorVersion: factor.version,
+      co2eKg: calculationDraft.co2eKg,
+      fileSha256: bill.fileSha256,
+      duplicateOverride: Boolean(input.confirmDuplicate),
+    },
+    actorId: actor.id,
+    actorName: actor.name,
+    createdAt: now,
+  });
+
+  const calculation: FactoryEmissionCalculation = {
+    ...calculationDraft,
+    ledgerEventId: ledgerEvent.eventId,
+  };
+
+  const detectedAnomalies = evaluateBillAnomalies({
+    bill,
+    calculation,
+    existingBills: db.utilityBills,
+    existingCalculations: db.factoryCalculations,
+    sensorReadings: db.sensorReadings,
+    machines: db.factoryMachines,
+    productionRecords: db.factoryProductionRecords,
+    stageName: stage?.name ?? input.stageId,
+  });
+
+  const notifications = [...db.notifications];
+  if (detectedAnomalies.length > 0) {
+    notifications.unshift(
+      createWorkflowNotification({
+        targetRole: 'manufacturer',
+        targetOrgId: actor.organizationId,
+        title: `${detectedAnomalies.length} Anomaly Flagged · ${bill.billNumber}`,
+        message: detectedAnomalies[0].explanation,
+        severity: detectedAnomalies.some((a) => a.severity === 'Critical' || a.severity === 'High')
+          ? 'critical'
+          : 'warning',
+        linkView: 'factory-anomalies',
+      })
+    );
+  }
+
+  const nextDb: CapAndTraceDatabase = {
+    ...db,
+    utilityBills: [bill, ...db.utilityBills],
+    factoryCalculations: [calculation, ...db.factoryCalculations],
+    factoryAnomalies: [...detectedAnomalies, ...db.factoryAnomalies],
+    ledgerEvents: [...db.ledgerEvents, ledgerEvent],
+    notifications,
+    auditLogs: [
+      createWorkflowAuditLog({
+        actor,
+        action: 'UTILITY_BILL_VERIFIED',
+        entityType: 'UtilityBillRecord',
+        entityId: billId,
+        summary: `Verified ${bill.billCategory} bill ${bill.billNumber} (${calculation.normalizedQuantity} ${calculation.normalizedUnit} → ${calculation.co2eKg.toFixed(2)} kg CO2e, ${calculation.scope}).`,
+      }),
+      ...db.auditLogs,
+    ],
+  };
+
+  saveDatabase(nextDb);
+  return { db: nextDb, bill, calculation, anomalies: detectedAnomalies };
+}
+
+export async function reverseAndCorrectFactoryCalculation(
+  db: CapAndTraceDatabase,
+  actor: User,
+  input: {
+    calculationId: string;
+    correctedQuantity: number;
+    correctedUnit: string;
+    reason: string;
+    overrideFactorId?: string;
+  }
+): Promise<{ db: CapAndTraceDatabase; error?: string }> {
+  const original = db.factoryCalculations.find((c) => c.id === input.calculationId);
+  if (!original) return { db, error: 'Calculation record not found.' };
+  if (original.ownerOrgId !== actor.organizationId && actor.role !== 'admin') {
+    return { db, error: 'Access denied.' };
+  }
+  if (original.isReversal || original.reversedCalculationId) {
+    return { db, error: 'This calculation has already been reversed.' };
+  }
+
+  const now = new Date().toISOString();
+  const factory = db.factories.find((f) => f.id === original.factoryId);
+  const factor = selectFactoryEmissionFactor(
+    db.emissionFactors,
+    original.energyCategory,
+    input.correctedUnit,
+    factory,
+    input.overrideFactorId ?? original.factorId
+  );
+
+  const reversalId = `fcalc-rev-${Date.now()}`;
+  const replacementId = `fcalc-corr-${Date.now() + 1}`;
+
+  const ledgerEvent = await createLedgerEvent(db.ledgerEvents, {
+    batchId: original.factoryId,
+    componentId: original.sourceRecordId,
+    supplierId: actor.organizationId,
+    eventType: 'EmissionCorrectionReversed',
+    payload: {
+      reversedCalculationId: original.id,
+      replacementCalculationId: replacementId,
+      previousCo2eKg: original.co2eKg,
+      correctedQuantity: input.correctedQuantity,
+      correctedUnit: input.correctedUnit,
+      reason: input.reason,
+    },
+    actorId: actor.id,
+    actorName: actor.name,
+    createdAt: now,
+  });
+
+  const reversalEntry: FactoryEmissionCalculation = {
+    ...original,
+    id: reversalId,
+    co2eKg: -original.co2eKg,
+    co2eTonnes: -original.co2eTonnes,
+    activityQuantity: -original.activityQuantity,
+    normalizedQuantity: -original.normalizedQuantity,
+    isReversal: true,
+    reversedCalculationId: original.id,
+    calculationBreakdown: `REVERSAL of ${original.id}: ${input.reason}`,
+    ledgerEventId: ledgerEvent.eventId,
+    createdAt: now,
+  };
+
+  const replacementEntry = computeFactoryEmissionCalculation({
+    id: replacementId,
+    ownerOrgId: original.ownerOrgId,
+    sourceType: original.sourceType,
+    sourceRecordId: original.sourceRecordId,
+    sourceReference: `${original.sourceReference} (Corrected)`,
+    factoryId: original.factoryId,
+    departmentId: original.departmentId,
+    stageId: original.stageId,
+    machineId: original.machineId,
+    productId: original.productId,
+    billingOrReadingDate: original.billingOrReadingDate,
+    periodStart: original.periodStart,
+    periodEnd: original.periodEnd,
+    energyCategory: original.energyCategory,
+    rawQuantity: input.correctedQuantity,
+    rawUnit: input.correctedUnit,
+    factor,
+    measurementQuality: 'Verified Measurement',
+    ledgerEventId: ledgerEvent.eventId,
+  });
+
+  const nextBills = db.utilityBills.map((b) =>
+    b.emissionCalculationId === original.id
+      ? {
+          ...b,
+          verificationStatus: 'Corrected' as const,
+          emissionCalculationId: replacementId,
+          verifiedData: {
+            ...b.verifiedData,
+            totalConsumption: input.correctedQuantity,
+            consumptionUnit: input.correctedUnit,
+          },
+        }
+      : b
+  );
+
+  const nextCalcs = [
+    replacementEntry,
+    reversalEntry,
+    ...db.factoryCalculations.map((c) =>
+      c.id === original.id ? { ...c, reversedCalculationId: reversalId } : c
+    ),
+  ];
+
+  const nextDb: CapAndTraceDatabase = {
+    ...db,
+    utilityBills: nextBills,
+    factoryCalculations: nextCalcs,
+    ledgerEvents: [...db.ledgerEvents, ledgerEvent],
+    auditLogs: [
+      createWorkflowAuditLog({
+        actor,
+        action: 'EMISSION_CALCULATION_REVERSED',
+        entityType: 'FactoryEmissionCalculation',
+        entityId: original.id,
+        summary: `Reversed ${original.sourceReference} (${original.co2eKg.toFixed(2)} kg) and recorded corrected calculation (${replacementEntry.co2eKg.toFixed(2)} kg): ${input.reason}`,
+      }),
+      ...db.auditLogs,
+    ],
+  };
+  saveDatabase(nextDb);
+  return { db: nextDb };
+}
+
+export async function importSensorReadingsBatch(
+  db: CapAndTraceDatabase,
+  actor: User,
+  input: {
+    factoryId: string;
+    departmentId: string;
+    stageId: string;
+    machineId?: string;
+    sensorId?: string;
+    newSensorName?: string;
+    newSensorCode?: string;
+    sensorType: SensorType;
+    dataOrigin: 'Historical / Imported' | 'IoT Webhook';
+    readings: Array<{ timestamp: string; value: number; unit: string }>;
+  }
+): Promise<{
+  db: CapAndTraceDatabase;
+  importedCount: number;
+  skippedDuplicateCount: number;
+  anomalies: FactoryAnomalyRecord[];
+  calculation?: FactoryEmissionCalculation;
+}> {
+  const now = new Date().toISOString();
+  const importBatchId = `imp-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
+
+  let sensorDevices = [...db.sensorDevices];
+  let device = input.sensorId ? sensorDevices.find((d) => d.id === input.sensorId) : undefined;
+  if (!device) {
+    const code = (input.newSensorCode || `SENS-${Date.now().toString().slice(-5)}`).trim().toUpperCase();
+    device = sensorDevices.find((d) => d.ownerOrgId === actor.organizationId && d.sensorCode === code);
+    if (!device) {
+      device = {
+        id: `sens-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+        ownerOrgId: actor.organizationId,
+        factoryId: input.factoryId,
+        departmentId: input.departmentId,
+        stageId: input.stageId,
+        machineId: input.machineId || undefined,
+        sensorCode: code,
+        name: input.newSensorName?.trim() || `${input.sensorType} (${code})`,
+        sensorType: input.sensorType,
+        defaultUnit: input.readings[0]?.unit || 'kWh',
+        protocol: input.dataOrigin === 'IoT Webhook' ? 'REST Webhook Ready' : 'CSV/XLSX Import',
+        connectivityStatus: input.dataOrigin === 'IoT Webhook' ? 'Connected (REST/MQTT)' : 'Historical / Imported',
+        lastReadingAt: now,
+        expectedIntervalMinutes: 60,
+      };
+      sensorDevices = [device, ...sensorDevices];
+    }
+  }
+
+  const category = mapSensorTypeToBillCategory(device.sensorType);
+  const existingHashes = new Set(
+    db.sensorReadings.filter((r) => r.ownerOrgId === actor.organizationId).map((r) => r.readingHash)
+  );
+
+  const candidateRecords: SensorReadingRecord[] = [];
+  let skippedDuplicateCount = 0;
+
+  for (let i = 0; i < input.readings.length; i += 1) {
+    const row = input.readings[i];
+    const norm = normalizeEnergyQuantity(row.value, row.unit, category);
+    const hash = await sha256Hex(`${device.sensorCode}|${row.timestamp}|${row.value}|${row.unit}`);
+    if (existingHashes.has(hash)) {
+      skippedDuplicateCount += 1;
+      continue;
+    }
+    existingHashes.add(hash);
+    candidateRecords.push({
+      id: `sread-${Date.now()}-${i}-${Math.random().toString(36).slice(2, 5)}`,
+      ownerOrgId: actor.organizationId,
+      sensorId: device.id,
+      factoryId: input.factoryId,
+      departmentId: input.departmentId,
+      stageId: input.stageId,
+      machineId: input.machineId || device.machineId,
+      timestamp: row.timestamp,
+      sensorType: device.sensorType,
+      rawValue: row.value,
+      rawUnit: row.unit,
+      normalizedValue: norm.normalizedQuantity,
+      normalizedUnit: norm.normalizedUnit,
+      dataOrigin: input.dataOrigin,
+      qualityFlag: 'Valid',
+      readingHash: hash,
+      importBatchId,
+      createdAt: now,
+    });
+  }
+
+  const stage = db.productionStages.find((s) => s.id === input.stageId);
+  const machine = db.factoryMachines.find((m) => m.id === (input.machineId || device.machineId));
+  const { flaggedReadings, anomalies } = evaluateSensorBatchAnomalies({
+    ownerOrgId: actor.organizationId,
+    device,
+    readings: candidateRecords,
+    historicalReadings: db.sensorReadings,
+    machine,
+    productionRecords: db.factoryProductionRecords,
+    stageName: stage?.name ?? input.stageId,
+  });
+
+  const validForEmissions = flaggedReadings.filter(
+    (r) => r.qualityFlag !== 'Invalid Negative' && r.normalizedValue >= 0
+  );
+  const totalNormalizedQty = validForEmissions.reduce((s, r) => s + r.normalizedValue, 0);
+
+  let calculation: FactoryEmissionCalculation | undefined;
+  let ledgerEvents = [...db.ledgerEvents];
+  let factoryCalculations = [...db.factoryCalculations];
+
+  if (validForEmissions.length > 0 && totalNormalizedQty > 0) {
+    const sortedDates = validForEmissions.map((r) => r.timestamp.slice(0, 10)).sort();
+    const periodStart = sortedDates[0];
+    const periodEnd = sortedDates[sortedDates.length - 1];
+    const factory = db.factories.find((f) => f.id === input.factoryId);
+    const factor = selectFactoryEmissionFactor(
+      db.emissionFactors,
+      category,
+      validForEmissions[0].normalizedUnit,
+      factory
+    );
+    const calcId = `fcalc-sens-${Date.now()}`;
+    const draftCalc = computeFactoryEmissionCalculation({
+      id: calcId,
+      ownerOrgId: actor.organizationId,
+      sourceType: 'Sensor',
+      sourceRecordId: importBatchId,
+      sourceReference: `${device.sensorCode} (${validForEmissions.length} readings)`,
+      factoryId: input.factoryId,
+      departmentId: input.departmentId,
+      stageId: input.stageId,
+      machineId: input.machineId || device.machineId,
+      billingOrReadingDate: periodEnd,
+      periodStart,
+      periodEnd,
+      energyCategory: category,
+      rawQuantity: Number(totalNormalizedQty.toFixed(4)),
+      rawUnit: validForEmissions[0].normalizedUnit,
+      factor,
+      measurementQuality: 'Verified Measurement',
+      ledgerEventId: '',
+      existingCalculations: db.factoryCalculations,
+    });
+
+    const evt = await createLedgerEvent(ledgerEvents, {
+      batchId: input.factoryId,
+      componentId: device.id,
+      supplierId: actor.organizationId,
+      eventType: 'SensorEmissionRecorded',
+      payload: {
+        importBatchId,
+        sensorCode: device.sensorCode,
+        readingCount: validForEmissions.length,
+        skippedDuplicates: skippedDuplicateCount,
+        category,
+        scope: draftCalc.scope,
+        normalizedQuantity: draftCalc.normalizedQuantity,
+        normalizedUnit: draftCalc.normalizedUnit,
+        co2eKg: draftCalc.co2eKg,
+        doubleCountExcluded: Boolean(draftCalc.doubleCountExcluded),
+      },
+      actorId: actor.id,
+      actorName: actor.name,
+      createdAt: now,
+    });
+    ledgerEvents = [...ledgerEvents, evt];
+    calculation = { ...draftCalc, ledgerEventId: evt.eventId };
+    factoryCalculations = [calculation, ...factoryCalculations];
+    flaggedReadings.forEach((r) => {
+      if (r.qualityFlag !== 'Invalid Negative') r.emissionCalculationId = calcId;
+    });
+  }
+
+  const latestTs = flaggedReadings.length > 0
+    ? flaggedReadings.map((r) => r.timestamp).sort().slice(-1)[0]
+    : device.lastReadingAt;
+
+  sensorDevices = sensorDevices.map((d) =>
+    d.id === device!.id
+      ? {
+          ...d,
+          lastReadingAt: latestTs,
+          connectivityStatus:
+            input.dataOrigin === 'IoT Webhook' ? 'Connected (REST/MQTT)' : d.connectivityStatus,
+        }
+      : d
+  );
+
+  const nextDb: CapAndTraceDatabase = {
+    ...db,
+    sensorDevices,
+    sensorReadings: [...flaggedReadings, ...db.sensorReadings],
+    factoryCalculations,
+    factoryAnomalies: [...anomalies, ...db.factoryAnomalies],
+    ledgerEvents,
+    auditLogs: [
+      createWorkflowAuditLog({
+        actor,
+        action: 'SENSOR_BATCH_IMPORTED',
+        entityType: 'SensorDevice',
+        entityId: device.id,
+        summary: `Imported ${flaggedReadings.length} readings for ${device.sensorCode} (${skippedDuplicateCount} duplicates skipped, ${anomalies.length} anomalies flagged).`,
+      }),
+      ...db.auditLogs,
+    ],
+  };
+
+  saveDatabase(nextDb);
+  return {
+    db: nextDb,
+    importedCount: flaggedReadings.length,
+    skippedDuplicateCount,
+    anomalies,
+    calculation,
+  };
+}
+
+export function recordFactoryProductionLog(
+  db: CapAndTraceDatabase,
+  actor: User,
+  input: {
+    factoryId: string;
+    departmentId: string;
+    stageId: string;
+    machineId?: string;
+    productId?: string;
+    recordDate: string;
+    quantityProduced: number;
+    unit: string;
+    operatingHours: number;
+    seasonalFactor: FactoryProductionRecord['seasonalFactor'];
+    notes?: string;
+  }
+): { db: CapAndTraceDatabase; record: FactoryProductionRecord } {
+  const record: FactoryProductionRecord = {
+    id: `fprod-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+    ownerOrgId: actor.organizationId,
+    factoryId: input.factoryId,
+    departmentId: input.departmentId,
+    stageId: input.stageId,
+    machineId: input.machineId || undefined,
+    productId: input.productId || undefined,
+    recordDate: input.recordDate,
+    periodStart: input.recordDate,
+    periodEnd: input.recordDate,
+    quantityProduced: input.quantityProduced,
+    unit: input.unit.trim() || 'unit',
+    operatingHours: input.operatingHours,
+    seasonalFactor: input.seasonalFactor,
+    notes: input.notes?.trim() || undefined,
+  };
+  const nextDb: CapAndTraceDatabase = {
+    ...db,
+    factoryProductionRecords: [record, ...db.factoryProductionRecords],
+  };
+  saveDatabase(nextDb);
+  return { db: nextDb, record };
+}
+
+export async function updateFactoryAnomalyStatus(
+  db: CapAndTraceDatabase,
+  actor: User,
+  input: {
+    anomalyId: string;
+    status: FactoryAnomalyStatus;
+    assignedTo?: string;
+    resolutionNotes?: string;
+  }
+): Promise<{ db: CapAndTraceDatabase; error?: string }> {
+  const existing = db.factoryAnomalies.find((a) => a.id === input.anomalyId);
+  if (!existing) return { db, error: 'Anomaly record not found.' };
+  if (existing.ownerOrgId !== actor.organizationId && actor.role !== 'admin') {
+    return { db, error: 'Access denied.' };
+  }
+
+  const now = new Date().toISOString();
+  const updated: FactoryAnomalyRecord = {
+    ...existing,
+    status: input.status,
+    assignedTo: input.assignedTo !== undefined ? input.assignedTo : existing.assignedTo,
+    resolutionNotes: input.resolutionNotes !== undefined ? input.resolutionNotes : existing.resolutionNotes,
+    acknowledgedAt:
+      input.status === 'Investigating' && !existing.acknowledgedAt ? now : existing.acknowledgedAt,
+    resolvedAt:
+      input.status === 'Resolved' || input.status === 'Dismissed' ? now : existing.resolvedAt,
+  };
+
+  const evt = await createLedgerEvent(db.ledgerEvents, {
+    batchId: existing.factoryId,
+    componentId: existing.id,
+    supplierId: actor.organizationId,
+    eventType: 'AnomalyStatusUpdated',
+    payload: {
+      anomalyId: existing.id,
+      category: existing.category,
+      previousStatus: existing.status,
+      newStatus: input.status,
+      assignedTo: updated.assignedTo ?? null,
+      resolutionNotes: updated.resolutionNotes ?? null,
+    },
+    actorId: actor.id,
+    actorName: actor.name,
+    createdAt: now,
+  });
+
+  const nextDb: CapAndTraceDatabase = {
+    ...db,
+    factoryAnomalies: db.factoryAnomalies.map((a) => (a.id === existing.id ? updated : a)),
+    ledgerEvents: [...db.ledgerEvents, evt],
+    auditLogs: [
+      createWorkflowAuditLog({
+        actor,
+        action: 'FACTORY_ANOMALY_UPDATED',
+        entityType: 'FactoryAnomalyRecord',
+        entityId: existing.id,
+        summary: `Updated anomaly "${existing.sourceLabel}" status from ${existing.status} to ${input.status}.`,
+      }),
+      ...db.auditLogs,
+    ],
+  };
+  saveDatabase(nextDb);
+  return { db: nextDb };
+}
+
+export async function saveGeneratedFactoryReport(
+  db: CapAndTraceDatabase,
+  actor: User,
+  report: GeneratedFactoryReport
+): Promise<CapAndTraceDatabase> {
+  const evt = await createLedgerEvent(db.ledgerEvents, {
+    batchId: report.factoryId || actor.organizationId,
+    componentId: report.id,
+    supplierId: actor.organizationId,
+    eventType: 'EmissionReportGenerated',
+    payload: {
+      reportId: report.id,
+      title: report.title,
+      reportScope: report.reportScope,
+      emissionScopeFilter: report.emissionScopeFilter,
+      periodStart: report.periodStart,
+      periodEnd: report.periodEnd,
+      format: report.format,
+      totalCo2eKg: report.totalCo2eKg,
+    },
+    actorId: actor.id,
+    actorName: actor.name,
+    createdAt: report.generatedAt,
+  });
+
+  const nextDb: CapAndTraceDatabase = {
+    ...db,
+    generatedReports: [report, ...db.generatedReports],
+    ledgerEvents: [...db.ledgerEvents, evt],
+    auditLogs: [
+      createWorkflowAuditLog({
+        actor,
+        action: 'EMISSION_REPORT_GENERATED',
+        entityType: 'GeneratedFactoryReport',
+        entityId: report.id,
+        summary: `Generated ${report.format} emission report ${report.id} (${report.totalCo2eKg.toFixed(1)} kg CO2e).`,
+      }),
+      ...db.auditLogs,
+    ],
+  };
+  saveDatabase(nextDb);
+  return nextDb;
+}
+
 

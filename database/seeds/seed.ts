@@ -25,6 +25,21 @@ import type {
   User,
   ValidationResult,
 } from '../../frontend/src/types/domain';
+import {
+  FACTORY_ADDITIONAL_EMISSION_FACTORS,
+  SEED_FACTORIES,
+  SEED_FACTORY_ANOMALIES,
+  SEED_FACTORY_CALCULATIONS,
+  SEED_FACTORY_LEDGER_EVENTS,
+  SEED_FACTORY_MACHINES,
+  SEED_FACTORY_PRODUCTION_RECORDS,
+  SEED_GENERATED_REPORTS,
+  SEED_PRODUCTION_DEPARTMENTS,
+  SEED_PRODUCTION_STAGES,
+  SEED_SENSOR_DEVICES,
+  SEED_SENSOR_READINGS,
+  SEED_UTILITY_BILLS,
+} from './factorySeed';
 
 export const SEED_ORGANIZATIONS: Organization[] = [
   {
@@ -472,6 +487,7 @@ export const SEED_EMISSION_FACTORS: EmissionFactor[] = [
     version: 'v1.0',
     validFrom: '2026-01-01',
   },
+  ...FACTORY_ADDITIONAL_EMISSION_FACTORS,
 ];
 
 export const SEED_TEMPLATES: IndustryTemplate[] = [
@@ -2456,6 +2472,7 @@ export const SEED_INITIAL_LEDGER_EVENTS: LedgerEvent[] = [
     actorName: 'Vikas Mehta',
     createdAt: '2026-11-16T16:00:00.000Z',
   },
+  ...SEED_FACTORY_LEDGER_EVENTS,
 ];
 
 export const SEED_PRODUCT_INVENTORY: ProductInventoryRecord[] = [
@@ -2859,6 +2876,17 @@ export function buildSeedDatabase(): CapAndTraceDatabase {
     rawMaterialProcurements: SEED_RAW_MATERIAL_PROCUREMENTS,
     incomingDeliveries: SEED_INCOMING_DELIVERIES,
     outgoingDeliveries: SEED_OUTGOING_DELIVERIES,
+    factories: SEED_FACTORIES,
+    productionDepartments: SEED_PRODUCTION_DEPARTMENTS,
+    productionStages: SEED_PRODUCTION_STAGES,
+    factoryMachines: SEED_FACTORY_MACHINES,
+    utilityBills: SEED_UTILITY_BILLS,
+    sensorDevices: SEED_SENSOR_DEVICES,
+    sensorReadings: SEED_SENSOR_READINGS,
+    factoryCalculations: SEED_FACTORY_CALCULATIONS,
+    factoryProductionRecords: SEED_FACTORY_PRODUCTION_RECORDS,
+    factoryAnomalies: SEED_FACTORY_ANOMALIES,
+    generatedReports: SEED_GENERATED_REPORTS,
     approvals: [
       {
         id: 'apr-seed-1',

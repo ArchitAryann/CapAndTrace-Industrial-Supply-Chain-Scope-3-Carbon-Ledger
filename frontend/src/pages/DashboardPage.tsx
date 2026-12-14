@@ -31,6 +31,7 @@ import { useApp } from '../context/AppContext';
 import { getVisibleBatchesForUser } from '../services/repository';
 import { computeBusinessCarbonAnalytics, rollupBatchEmissions } from '../services/rollupEngine';
 import { BomEmissionsTree } from '../components/BomEmissionsTree';
+import { CarbonSubNav } from '../components/CarbonSubNav';
 import type { RollupNode } from '../types/domain';
 
 const CHART_COLORS = ['#059669', '#0d9488', '#0284c7', '#4f46e5', '#d97706', '#64748b'];
@@ -153,6 +154,8 @@ export const DashboardPage: React.FC = () => {
           )}
         </div>
       </div>
+
+      <CarbonSubNav />
 
       {/* Business-Wide Scope 1 / 2 / 3 & Transport KPI Strip */}
       <section className="grid grid-cols-2 lg:grid-cols-5 gap-3">

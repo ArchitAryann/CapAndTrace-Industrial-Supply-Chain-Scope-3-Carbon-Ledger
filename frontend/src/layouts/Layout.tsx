@@ -1,5 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import {
+  Activity,
+  AlertOctagon,
   AlertTriangle,
   BarChart3,
   Bell,
@@ -9,7 +11,10 @@ import {
   CheckCircle2,
   ClipboardCheck,
   Compass,
+  Factory,
+  FileDown,
   FileSpreadsheet,
+  FileUp,
   GitBranch,
   Layers,
   Link2,
@@ -45,6 +50,42 @@ const NAV_ITEMS: NavItem[] = [
     id: 'dashboard',
     label: 'Carbon Emissions',
     icon: <BarChart3 className="w-4 h-4" />,
+    roles: ['manufacturer', 'supplier', 'auditor', 'admin'],
+  },
+  {
+    id: 'factory-overview',
+    label: 'Factory Overview',
+    icon: <Factory className="w-4 h-4" />,
+    roles: ['manufacturer', 'supplier', 'auditor', 'admin'],
+  },
+  {
+    id: 'bill-upload',
+    label: 'Upload Bills & Calc',
+    icon: <FileUp className="w-4 h-4" />,
+    roles: ['manufacturer', 'supplier', 'auditor', 'admin'],
+  },
+  {
+    id: 'sensor-monitoring',
+    label: 'Sensor Monitoring',
+    icon: <Activity className="w-4 h-4" />,
+    roles: ['manufacturer', 'supplier', 'auditor', 'admin'],
+  },
+  {
+    id: 'production-analysis',
+    label: 'Production Analysis',
+    icon: <Layers className="w-4 h-4" />,
+    roles: ['manufacturer', 'supplier', 'auditor', 'admin'],
+  },
+  {
+    id: 'factory-anomalies',
+    label: 'Factory Anomalies',
+    icon: <AlertOctagon className="w-4 h-4" />,
+    roles: ['manufacturer', 'supplier', 'auditor', 'admin'],
+  },
+  {
+    id: 'factory-reports',
+    label: 'Emission Reports',
+    icon: <FileDown className="w-4 h-4" />,
     roles: ['manufacturer', 'supplier', 'auditor', 'admin'],
   },
   {

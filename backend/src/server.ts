@@ -7,7 +7,7 @@ import apiRouter from './routes/apiRoutes.ts';
 
 async function startServer() {
   const app = express();
-  app.use(express.json({ limit: '1mb' }));
+  app.use(express.json({ limit: '20mb' }));
 
   // Backend API Routes
   app.use('/api', apiRouter);

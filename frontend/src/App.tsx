@@ -14,6 +14,12 @@ import { ReviewQueuePage } from './pages/ReviewQueuePage';
 import { ScenariosPage } from './pages/ScenariosPage';
 import { SupplierPortalPage } from './pages/SupplierPortalPage';
 import { SupplyChainLedgerPage } from './pages/SupplyChainLedgerPage';
+import { FactoryOverviewPage } from './pages/FactoryOverviewPage';
+import { UploadBillsPage } from './pages/UploadBillsPage';
+import { SensorMonitoringPage } from './pages/SensorMonitoringPage';
+import { ProductionAnalysisPage } from './pages/ProductionAnalysisPage';
+import { FactoryAnomaliesPage } from './pages/FactoryAnomaliesPage';
+import { FactoryReportsPage } from './pages/FactoryReportsPage';
 
 const AppRouter: React.FC = () => {
   const { loading, currentUser, activeView, passportToken } = useApp();
@@ -46,6 +52,18 @@ const AppRouter: React.FC = () => {
         return <BusinessDashboardSelectionPage />;
       case 'dashboard':
         return <DashboardPage />;
+      case 'factory-overview':
+        return <FactoryOverviewPage />;
+      case 'bill-upload':
+        return <UploadBillsPage />;
+      case 'sensor-monitoring':
+        return <SensorMonitoringPage />;
+      case 'production-analysis':
+        return <ProductionAnalysisPage />;
+      case 'factory-anomalies':
+        return <FactoryAnomaliesPage />;
+      case 'factory-reports':
+        return <FactoryReportsPage />;
       case 'supply-chain-ledger':
         return <SupplyChainLedgerPage />;
       case 'products':

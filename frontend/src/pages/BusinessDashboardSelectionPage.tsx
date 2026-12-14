@@ -1,10 +1,16 @@
 import React, { useMemo } from 'react';
 import {
+  Activity,
+  AlertOctagon,
   ArrowRight,
   BarChart3,
   Boxes,
   Building2,
   ClipboardList,
+  Factory,
+  FileDown,
+  FileUp,
+  Layers,
   Leaf,
   Link2,
   LogOut,
@@ -229,6 +235,30 @@ export const BusinessDashboardSelectionPage: React.FC = () => {
               <span>• Product-wise carbon footprint ({analytics.productFootprints.length})</span>
               <span>• Supplier-wise emissions ({analytics.supplierEmissions.length})</span>
               <span>• Historical trends &amp; BOM roll-up</span>
+            </div>
+
+            <div className="flex flex-wrap gap-1.5 pt-1">
+              {[
+                { id: 'factory-overview' as const, label: 'Factory Overview', icon: <Factory className="w-3 h-3" /> },
+                { id: 'bill-upload' as const, label: 'Upload Bills', icon: <FileUp className="w-3 h-3" /> },
+                { id: 'sensor-monitoring' as const, label: 'Sensors', icon: <Activity className="w-3 h-3" /> },
+                { id: 'production-analysis' as const, label: 'Production', icon: <Layers className="w-3 h-3" /> },
+                { id: 'factory-anomalies' as const, label: 'Anomalies', icon: <AlertOctagon className="w-3 h-3" /> },
+                { id: 'factory-reports' as const, label: 'Reports', icon: <FileDown className="w-3 h-3" /> },
+              ].map((sub) => (
+                <button
+                  key={sub.id}
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setActiveView(sub.id);
+                  }}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium rounded-md border border-emerald-200/80 dark:border-emerald-800/70 bg-emerald-50/70 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 transition-colors"
+                >
+                  {sub.icon}
+                  <span>{sub.label}</span>
+                </button>
+              ))}
             </div>
           </div>
 

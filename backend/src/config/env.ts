@@ -17,6 +17,8 @@ export const ENV = {
   IS_PRODUCTION: process.env.NODE_ENV === 'production',
   GEMINI_API_KEY: process.env.GEMINI_API_KEY || '',
   APP_URL: process.env.APP_URL || '',
+  IOT_INGEST_KEY: process.env.IOT_INGEST_KEY || '',
+  MQTT_BROKER_URL: process.env.MQTT_BROKER_URL || '',
 };
 
 export const PATHS = {

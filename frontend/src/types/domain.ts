@@ -39,7 +39,12 @@ export type LedgerEventType =
   | 'ProductionRecorded'
   | 'InventoryUpdated'
   | 'OutgoingDispatched'
-  | 'DeliveryStatusUpdated';
+  | 'DeliveryStatusUpdated'
+  | 'BillEmissionRecorded'
+  | 'SensorEmissionRecorded'
+  | 'EmissionCorrectionReversed'
+  | 'AnomalyStatusUpdated'
+  | 'EmissionReportGenerated';
 
 export interface Organization {
   id: string;
@@ -580,6 +585,308 @@ export interface BusinessCarbonAnalytics {
   }>;
 }
 
+export type FactoryBillCategory =
+  | 'Electricity'
+  | 'Diesel'
+  | 'Petrol'
+  | 'Natural Gas'
+  | 'LPG'
+  | 'Water'
+  | 'Other Fuel';
+
+export type EmissionScope = 'Scope 1' | 'Scope 2' | 'Scope 3';
+
+export type MeasurementQuality = 'Verified Measurement' | 'Estimated';
+
+export type SensorType =
+  | 'Electricity Smart Meter'
+  | 'Fuel Flow Meter'
+  | 'Gas Meter'
+  | 'Machine Energy Sensor'
+  | 'Temperature Sensor'
+  | 'Water Flow Sensor'
+  | 'Production Line Sensor';
+
+export type FactoryAnomalyCategory =
+  | 'High Energy Consumption'
+  | 'Emission Spike'
+  | 'Abnormal Fuel Usage'
+  | 'Idle Machine Consumption'
+  | 'Sensor Anomaly'
+  | 'Bill Anomaly';
+
+export type FactoryAnomalySeverity = 'Low' | 'Medium' | 'High' | 'Critical';
+
+export type FactoryAnomalyStatus = 'Open' | 'Investigating' | 'Resolved' | 'Dismissed';
+
+export interface FactoryFacility {
+  id: string;
+  ownerOrgId: string;
+  name: string;
+  code: string;
+  location: string;
+  region: string;
+  gridFactorId: string;
+  industry: IndustryType;
+  operatingHoursPerDay: number;
+  isDemoData?: boolean;
+  createdAt: string;
+}
+
+export interface ProductionDepartment {
+  id: string;
+  ownerOrgId: string;
+  factoryId: string;
+  name: string;
+  code: string;
+  managerName: string;
+}
+
+export interface ProductionStageConfig {
+  id: string;
+  ownerOrgId: string;
+  factoryId: string;
+  name: string;
+  sequenceOrder: number;
+  isCustom: boolean;
+  description: string;
+  targetCo2ePerUnit?: number;
+}
+
+export interface FactoryMachine {
+  id: string;
+  ownerOrgId: string;
+  factoryId: string;
+  departmentId: string;
+  stageId: string;
+  name: string;
+  code: string;
+  machineType: string;
+  ratedPowerKw: number;
+  fuelType: FactoryBillCategory;
+  baselineKwhPerHour: number;
+  baselineFuelPerHour: number;
+  status: 'Operational' | 'Maintenance' | 'Standby';
+}
+
+export interface ExtractedBillData {
+  billNumber: string;
+  providerName: string;
+  billingDate: string;
+  billingPeriodStart: string;
+  billingPeriodEnd: string;
+  totalConsumption: number;
+  consumptionUnit: string;
+  totalBillAmount: number;
+  currency: string;
+  energyCategory: FactoryBillCategory;
+  rawNotes?: string;
+}
+
+export interface UtilityBillRecord {
+  id: string;
+  ownerOrgId: string;
+  factoryId: string;
+  departmentId: string;
+  stageId: string;
+  machineId?: string;
+  billCategory: FactoryBillCategory;
+  providerName: string;
+  billNumber: string;
+  billingDate: string;
+  billingPeriodStart: string;
+  billingPeriodEnd: string;
+  fileName: string;
+  fileType: string;
+  fileSizeBytes: number;
+  fileSha256: string;
+  extractionMethod: 'gemini-ocr' | 'tabular-parser' | 'manual-verified';
+  extractionConfidence: number;
+  extractedData: ExtractedBillData;
+  verifiedData: ExtractedBillData;
+  duplicateWarning?: string;
+  duplicateOfBillId?: string;
+  isDuplicateConfirmed?: boolean;
+  verificationStatus: 'Verified' | 'Corrected' | 'Duplicate Flagged';
+  measurementType: MeasurementQuality;
+  emissionCalculationId: string;
+  uploadedByUserId: string;
+  uploadedAt: string;
+  isDemoData?: boolean;
+}
+
+export interface SensorDevice {
+  id: string;
+  ownerOrgId: string;
+  factoryId: string;
+  departmentId: string;
+  stageId: string;
+  machineId?: string;
+  sensorCode: string;
+  name: string;
+  sensorType: SensorType;
+  defaultUnit: string;
+  protocol: 'CSV/XLSX Import' | 'JSON Batch' | 'REST Webhook Ready' | 'MQTT Topic Ready';
+  connectivityStatus: 'Historical / Imported' | 'Connected (REST/MQTT)' | 'No Signal / Gap';
+  lastReadingAt: string;
+  expectedIntervalMinutes: number;
+  isDemoData?: boolean;
+}
+
+export type SensorReadingQualityFlag =
+  | 'Valid'
+  | 'Missing Gap'
+  | 'Invalid Negative'
+  | 'Spike'
+  | 'Duplicate Skipped'
+  | 'Stuck Constant'
+  | 'Irregular Interval';
+
+export interface SensorReadingRecord {
+  id: string;
+  ownerOrgId: string;
+  sensorId: string;
+  factoryId: string;
+  departmentId: string;
+  stageId: string;
+  machineId?: string;
+  timestamp: string;
+  sensorType: SensorType;
+  rawValue: number;
+  rawUnit: string;
+  normalizedValue: number;
+  normalizedUnit: string;
+  dataOrigin: 'Historical / Imported' | 'IoT Webhook';
+  qualityFlag: SensorReadingQualityFlag;
+  readingHash: string;
+  emissionCalculationId?: string;
+  importBatchId: string;
+  createdAt: string;
+  isDemoData?: boolean;
+}
+
+export interface FactoryEmissionCalculation {
+  id: string;
+  ownerOrgId: string;
+  sourceType: 'Bill' | 'Sensor';
+  sourceRecordId: string;
+  sourceReference: string;
+  factoryId: string;
+  departmentId: string;
+  stageId: string;
+  machineId?: string;
+  productId?: string;
+  billingOrReadingDate: string;
+  periodStart: string;
+  periodEnd: string;
+  scope: EmissionScope;
+  energyCategory: FactoryBillCategory;
+  activityQuantity: number;
+  activityUnit: string;
+  normalizedQuantity: number;
+  normalizedUnit: string;
+  factorId: string;
+  factorCode: string;
+  factorName: string;
+  factorVersion: string;
+  factorSource: string;
+  factorRegion: string;
+  factorKgCo2ePerUnit: number;
+  co2eKg: number;
+  co2eTonnes: number;
+  measurementQuality: MeasurementQuality;
+  calculationBreakdown: string;
+  doubleCountExcluded?: boolean;
+  doubleCountNote?: string;
+  reversedCalculationId?: string;
+  isReversal?: boolean;
+  ledgerEventId: string;
+  createdAt: string;
+  isDemoData?: boolean;
+}
+
+export interface FactoryProductionRecord {
+  id: string;
+  ownerOrgId: string;
+  factoryId: string;
+  departmentId: string;
+  stageId: string;
+  machineId?: string;
+  productId?: string;
+  recordDate: string;
+  periodStart: string;
+  periodEnd: string;
+  quantityProduced: number;
+  unit: string;
+  operatingHours: number;
+  seasonalFactor: 'Normal' | 'Peak Summer Cooling' | 'Winter Heating';
+  notes?: string;
+  isDemoData?: boolean;
+}
+
+export interface FactoryAnomalyRecord {
+  id: string;
+  ownerOrgId: string;
+  factoryId: string;
+  departmentId: string;
+  stageId: string;
+  machineId?: string;
+  sourceType: 'Bill' | 'Sensor' | 'Machine' | 'Stage';
+  sourceRefId: string;
+  sourceLabel: string;
+  detectionDate: string;
+  category: FactoryAnomalyCategory;
+  severity: FactoryAnomalySeverity;
+  expectedValue: number;
+  observedValue: number;
+  unit: string;
+  percentageDeviation: number;
+  zScore?: number;
+  productionContext: string;
+  explanation: string;
+  suggestedAction: string;
+  status: FactoryAnomalyStatus;
+  assignedTo?: string;
+  resolutionNotes?: string;
+  acknowledgedAt?: string;
+  resolvedAt?: string;
+  isDemoData?: boolean;
+}
+
+export type FactoryReportScope =
+  | 'Entire Factory'
+  | 'Department'
+  | 'Production Stage'
+  | 'Machine'
+  | 'Product'
+  | 'Date Range';
+
+export interface GeneratedFactoryReport {
+  id: string;
+  ownerOrgId: string;
+  title: string;
+  reportScope: FactoryReportScope;
+  factoryId?: string;
+  departmentId?: string;
+  stageId?: string;
+  machineId?: string;
+  productId?: string;
+  emissionScopeFilter: 'All' | EmissionScope;
+  periodStart: string;
+  periodEnd: string;
+  format: 'PDF' | 'XLSX' | 'CSV';
+  generatedAt: string;
+  generatedByUserId: string;
+  generatedByName: string;
+  totalCo2eKg: number;
+  totalCo2eTonnes: number;
+  scope1Kg: number;
+  scope2Kg: number;
+  scope3Kg: number;
+  anomalyCount: number;
+  snapshotJson: string;
+}
+
 export interface CapAndTraceDatabase {
   organizations: Organization[];
   users: User[];
@@ -601,4 +908,15 @@ export interface CapAndTraceDatabase {
   rawMaterialProcurements: RawMaterialProcurement[];
   incomingDeliveries: IncomingDelivery[];
   outgoingDeliveries: OutgoingDelivery[];
+  factories: FactoryFacility[];
+  productionDepartments: ProductionDepartment[];
+  productionStages: ProductionStageConfig[];
+  factoryMachines: FactoryMachine[];
+  utilityBills: UtilityBillRecord[];
+  sensorDevices: SensorDevice[];
+  sensorReadings: SensorReadingRecord[];
+  factoryCalculations: FactoryEmissionCalculation[];
+  factoryProductionRecords: FactoryProductionRecord[];
+  factoryAnomalies: FactoryAnomalyRecord[];
+  generatedReports: GeneratedFactoryReport[];
 }
