@@ -5,6 +5,7 @@ import { LoginScreen } from './components/LoginScreen';
 import { AdminPage } from './pages/AdminPage';
 import { ArchitecturePage } from './pages/ArchitecturePage';
 import { BusinessDashboardSelectionPage } from './pages/BusinessDashboardSelectionPage';
+import { BusinessProfilePage } from './pages/BusinessProfilePage';
 import { DashboardPage } from './pages/DashboardPage';
 import { LedgerExplorerPage } from './pages/LedgerExplorerPage';
 import { ProductsBomPage } from './pages/ProductsBomPage';
@@ -78,6 +79,8 @@ const AppRouter: React.FC = () => {
         return <LedgerExplorerPage />;
       case 'reports':
         return currentUser.role === 'supplier' ? <SupplierPortalPage /> : <ReportsPage />;
+      case 'business-profile':
+        return <BusinessProfilePage />;
       case 'admin':
         return currentUser.role === 'admin' ? <AdminPage /> : <BusinessDashboardSelectionPage />;
       case 'architecture':

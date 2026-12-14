@@ -215,6 +215,37 @@ export async function loadOrSeedDatabase(): Promise<CapAndTraceDatabase> {
           needsSave = true;
         }
 
+        // Backfill missing organization profile metadata from seed for upgraded localStorage sessions
+        const seedOrgMap = new Map(seed.organizations.map((o) => [o.id, o]));
+        parsed.organizations = parsed.organizations.map((org) => {
+          const seedOrg = seedOrgMap.get(org.id);
+          if (!seedOrg) return org;
+          const missingFields =
+            org.contactNumber === undefined ||
+            org.registeredAddress === undefined ||
+            org.accountStatus === undefined ||
+            org.createdAt === undefined;
+          if (!missingFields) return org;
+          needsSave = true;
+          return {
+            ...seedOrg,
+            ...org,
+            contactNumber: org.contactNumber ?? seedOrg.contactNumber,
+            website: org.website ?? seedOrg.website,
+            description: org.description ?? seedOrg.description,
+            registeredAddress: org.registeredAddress ?? seedOrg.registeredAddress,
+            city: org.city ?? seedOrg.city,
+            state: org.state ?? seedOrg.state,
+            country: org.country ?? seedOrg.country,
+            postalCode: org.postalCode ?? seedOrg.postalCode,
+            businessLocation: org.businessLocation ?? seedOrg.businessLocation,
+            accountStatus: org.accountStatus ?? seedOrg.accountStatus,
+            verificationStatus: org.verificationStatus ?? seedOrg.verificationStatus,
+            createdAt: org.createdAt ?? seedOrg.createdAt,
+            updatedAt: org.updatedAt ?? seedOrg.updatedAt,
+          };
+        });
+
         const missingHash = parsed.users.some((u) => !u.passwordHash);
         if (missingHash) {
           const hintById = new Map(seed.users.map((u) => [u.id, u.demoPasscodeHint]));
@@ -289,6 +320,8 @@ export async function registerBusinessAccount(
     email: string;
     password: string;
     title?: string;
+    orgId?: string;
+    userId?: string;
   }
 ): Promise<{ db: CapAndTraceDatabase; user?: User; organization?: Organization; error?: string }> {
   const email = input.email.trim().toLowerCase();
@@ -302,19 +335,34 @@ export async function registerBusinessAccount(
     return { db, error: 'An account with this business email is already registered.' };
   }
 
-  const orgId = `org-biz-${Date.now()}`;
-  const usrId = `usr-biz-${Date.now()}`;
+  const nowIso = new Date().toISOString();
+  const orgId = input.orgId || `org-biz-${Date.now()}`;
+  const usrId = input.userId || `usr-biz-${Date.now()}`;
   const salt = `ct-${usrId}-${Math.random().toString(36).slice(2, 8)}`;
   const passwordHash = await hashCredentialWithSalt(salt, input.password);
+  const regionText = input.region.trim() || 'India / Global';
 
   const organization: Organization = {
     id: orgId,
     name: input.businessName.trim(),
     type: input.businessType,
-    region: input.region.trim() || 'India / Global',
+    region: regionText,
     industryFocus: input.industryFocus,
     contactEmail: email,
-    registrationCode: input.registrationCode?.trim() || undefined,
+    registrationCode: input.registrationCode?.trim() || `REG-${Date.now().toString().slice(-6)}`,
+    contactNumber: '',
+    website: '',
+    description: `${input.businessName.trim()} registered on CapAndTrace for ${input.industryFocus} Scope 3 carbon and supply chain traceability.`,
+    registeredAddress: '',
+    city: '',
+    state: '',
+    country: regionText,
+    postalCode: '',
+    businessLocation: regionText,
+    accountStatus: 'Active',
+    verificationStatus: 'Pending Review',
+    createdAt: nowIso,
+    updatedAt: nowIso,
   };
 
   const user: User = {
@@ -325,6 +373,8 @@ export async function registerBusinessAccount(
     organizationId: orgId,
     title: input.title?.trim() || 'Supply Chain & ESG Lead',
     passwordHash,
+    createdAt: nowIso,
+    lastLoginAt: nowIso,
   };
 
   const nextDb: CapAndTraceDatabase = {
@@ -345,6 +395,57 @@ export async function registerBusinessAccount(
 
   saveDatabase(nextDb);
   return { db: nextDb, user, organization };
+}
+
+export function syncAuthenticatedOrgAndLogin(
+  db: CapAndTraceDatabase,
+  user: User,
+  serverOrg?: Organization,
+  lastLoginAt?: string
+): CapAndTraceDatabase {
+  const nextUsers = db.users.map((u) =>
+    u.id === user.id ? { ...u, lastLoginAt: lastLoginAt ?? u.lastLoginAt ?? new Date().toISOString() } : u
+  );
+  const nextOrgs = serverOrg
+    ? db.organizations.some((o) => o.id === serverOrg.id)
+      ? db.organizations.map((o) => (o.id === serverOrg.id ? { ...o, ...serverOrg } : o))
+      : [...db.organizations, serverOrg]
+    : db.organizations;
+
+  const nextDb: CapAndTraceDatabase = {
+    ...db,
+    users: nextUsers,
+    organizations: nextOrgs,
+  };
+  saveDatabase(nextDb);
+  return nextDb;
+}
+
+export function applyOrganizationProfileUpdate(
+  db: CapAndTraceDatabase,
+  actor: User,
+  updatedOrg: Organization
+): CapAndTraceDatabase {
+  // Enforce strict own-organization scoping even in client repository
+  if (updatedOrg.id !== actor.organizationId) {
+    return db;
+  }
+  const nextDb: CapAndTraceDatabase = {
+    ...db,
+    organizations: db.organizations.map((o) => (o.id === actor.organizationId ? updatedOrg : o)),
+    auditLogs: [
+      createWorkflowAuditLog({
+        actor,
+        action: 'BUSINESS_PROFILE_UPDATED',
+        entityType: 'Organization',
+        entityId: actor.organizationId,
+        summary: `Updated business profile details for "${updatedOrg.name}".`,
+      }),
+      ...db.auditLogs,
+    ],
+  };
+  saveDatabase(nextDb);
+  return nextDb;
 }
 
 // ============================================================================

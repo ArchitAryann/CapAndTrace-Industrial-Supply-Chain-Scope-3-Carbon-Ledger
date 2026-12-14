@@ -3,6 +3,7 @@ import {
   addOrUpdateBomComponent,
   addOrUpdateEmissionFactor,
   addOrganizationAndUser,
+  applyOrganizationProfileUpdate,
   authenticateBusinessUser,
   createBatchForProduct,
   createCustomProductionStage,
@@ -29,6 +30,7 @@ import {
   saveScenarioToDb,
   saveVerifiedUtilityBill,
   submitComponentActivityData,
+  syncAuthenticatedOrgAndLogin,
   tamperLedgerEventForDemo,
   toggleFactorDeprecated,
   transitionSubmissionStatus,
@@ -43,6 +45,8 @@ import type { ActivityLineInput } from '../services/calculationEngine';
 import type {
   AdminThresholds,
   Batch,
+  BusinessProfileResponse,
+  BusinessProfileUpdateInput,
   CapAndTraceDatabase,
   DataSourceType,
   EmissionFactor,
@@ -95,6 +99,7 @@ export type NavView =
   | 'scenarios'
   | 'ledger'
   | 'reports'
+  | 'business-profile'
   | 'admin'
   | 'architecture'
   | 'passport';
@@ -145,6 +150,10 @@ interface AppContextValue {
   startTour: () => void;
   setTourStep: (step: number | null) => void;
   handleResetDemoData: () => Promise<void>;
+  fetchBusinessProfile: () => Promise<{ data?: BusinessProfileResponse; error?: string }>;
+  updateBusinessProfile: (
+    updates: BusinessProfileUpdateInput
+  ) => Promise<{ data?: BusinessProfileResponse; error?: string }>;
   actions: {
     createProductAndBatch: (input: {
       name: string;
@@ -413,6 +422,7 @@ const VALID_NAV_VIEWS: ReadonlySet<NavView> = new Set<NavView>([
   'scenarios',
   'ledger',
   'reports',
+  'business-profile',
   'admin',
   'architecture',
   'passport',
@@ -446,6 +456,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [db, setDb] = useState<CapAndTraceDatabase | null>(null);
   const [loading, setLoading] = useState(true);
   const [currentUser, setCurrentUser] = useState<User | null>(null);
+  // Bearer token kept strictly in React memory (never persisted to localStorage/sessionStorage)
+  const [authToken, setAuthToken] = useState<string | null>(null);
   const [activeView, setActiveViewState] = useState<NavView>(() => parseViewFromUrl().view ?? 'business-home');
   const [supplyLedgerTab, setSupplyLedgerTabState] = useState<SupplyModuleTab>(
     () => parseViewFromUrl().supplyTab ?? 'inventory'
@@ -568,15 +580,45 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   useEffect(() => {
     let active = true;
-    loadOrSeedDatabase().then((loaded) => {
+    loadOrSeedDatabase().then(async (loaded) => {
       if (!active) return;
-      setDb(loaded);
+      let nextLoaded = loaded;
       const savedUserId = sessionStorage.getItem(SESSION_USER_KEY);
       if (savedUserId) {
-        const restored = loaded.users.find((u) => u.id === savedUserId);
+        let restored = loaded.users.find((u) => u.id === savedUserId);
         if (restored) {
+          // Re-establish in-memory Bearer token for seeded demo accounts on page reload
+          if (restored.demoPasscodeHint) {
+            try {
+              const resp = await fetch('/api/auth/demo-session', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ userId: restored.id }),
+              });
+              if (resp.ok) {
+                const payload = (await resp.json()) as {
+                  token: string;
+                  user: User;
+                  organization: Organization;
+                };
+                if (active && payload.token) {
+                  setAuthToken(payload.token);
+                  nextLoaded = syncAuthenticatedOrgAndLogin(
+                    loaded,
+                    restored,
+                    payload.organization,
+                    payload.user.lastLoginAt
+                  );
+                  restored = nextLoaded.users.find((u) => u.id === restored!.id) ?? restored;
+                }
+              }
+            } catch {
+              // Offline fallback preserves local session
+            }
+          }
+          if (!active) return;
           setCurrentUser(restored);
-          syncSelectionForUser(loaded, restored);
+          syncSelectionForUser(nextLoaded, restored);
           const urlView = parseViewFromUrl();
           setActiveViewState(urlView.view ?? 'business-home');
           if (urlView.supplyTab) {
@@ -584,6 +626,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           }
         }
       }
+      setDb(nextLoaded);
       setLoading(false);
     });
     return () => {
@@ -631,11 +674,38 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   );
 
   const loginAsUser = useCallback(
-    (userId: string) => {
+    async (userId: string) => {
       if (!db) return;
       const user = db.users.find((u) => u.id === userId);
       if (!user) return;
-      establishSession(db, user);
+      let nextDb = db;
+      let targetUser = user;
+      try {
+        const resp = await fetch('/api/auth/demo-session', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ userId: user.id }),
+        });
+        if (resp.ok) {
+          const payload = (await resp.json()) as {
+            token: string;
+            user: User;
+            organization: Organization;
+          };
+          setAuthToken(payload.token);
+          nextDb = syncAuthenticatedOrgAndLogin(
+            db,
+            user,
+            payload.organization,
+            payload.user.lastLoginAt
+          );
+          setDb(nextDb);
+          targetUser = nextDb.users.find((u) => u.id === user.id) ?? user;
+        }
+      } catch {
+        setAuthToken(null);
+      }
+      establishSession(nextDb, targetUser);
     },
     [db, establishSession]
   );
@@ -643,12 +713,54 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const loginWithCredentials = useCallback(
     async (email: string, password: string) => {
       if (!db) return { ok: false, error: 'Database still initializing.' };
-      const res = await authenticateBusinessUser(db, email, password);
-      if (res.error || !res.user) {
-        return { ok: false, error: res.error || 'Authentication failed.' };
+      try {
+        const resp = await fetch('/api/auth/login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ email, password }),
+        });
+        const payload = (await resp.json()) as {
+          token?: string;
+          user?: User;
+          organization?: Organization;
+          error?: string;
+        };
+        if (resp.ok && payload.token && payload.user) {
+          setAuthToken(payload.token);
+          const localMatch = db.users.find(
+            (u) => u.email.toLowerCase() === payload.user!.email.toLowerCase()
+          );
+          const mergedUser: User = localMatch
+            ? { ...localMatch, lastLoginAt: payload.user.lastLoginAt }
+            : payload.user;
+          const nextDb = syncAuthenticatedOrgAndLogin(
+            db,
+            mergedUser,
+            payload.organization,
+            payload.user.lastLoginAt
+          );
+          setDb(nextDb);
+          establishSession(nextDb, mergedUser);
+          return { ok: true };
+        }
+        // If account only exists in browser localStorage (e.g., created offline), fall back cleanly
+        if (resp.status === 401) {
+          const localRes = await authenticateBusinessUser(db, email, password);
+          if (localRes.error || !localRes.user) {
+            return { ok: false, error: payload.error || localRes.error || 'Authentication failed.' };
+          }
+          establishSession(db, localRes.user);
+          return { ok: true };
+        }
+        return { ok: false, error: payload.error || 'Authentication failed.' };
+      } catch {
+        const res = await authenticateBusinessUser(db, email, password);
+        if (res.error || !res.user) {
+          return { ok: false, error: res.error || 'Authentication failed.' };
+        }
+        establishSession(db, res.user);
+        return { ok: true };
       }
-      establishSession(db, res.user);
-      return { ok: true };
     },
     [db, establishSession]
   );
@@ -666,9 +778,42 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       title?: string;
     }) => {
       if (!db) return { ok: false, error: 'Database still initializing.' };
-      const res = await registerBusinessAccount(db, input);
+      let serverOrgId: string | undefined;
+      let serverUserId: string | undefined;
+      let issuedToken: string | null = null;
+
+      try {
+        const resp = await fetch('/api/auth/register', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(input),
+        });
+        const payload = (await resp.json()) as {
+          token?: string;
+          user?: User;
+          organization?: Organization;
+          error?: string;
+        };
+        if (!resp.ok) {
+          return { ok: false, error: payload.error || 'Registration failed.' };
+        }
+        issuedToken = payload.token ?? null;
+        serverOrgId = payload.organization?.id;
+        serverUserId = payload.user?.id;
+      } catch {
+        // Offline fallback continues with local registration
+      }
+
+      const res = await registerBusinessAccount(db, {
+        ...input,
+        orgId: serverOrgId,
+        userId: serverUserId,
+      });
       if (res.error || !res.user) {
         return { ok: false, error: res.error || 'Registration failed.' };
+      }
+      if (issuedToken) {
+        setAuthToken(issuedToken);
       }
       setDb(res.db);
       establishSession(res.db, res.user);
@@ -679,6 +824,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const logout = useCallback(() => {
     setCurrentUser(null);
+    setAuthToken(null);
     sessionStorage.removeItem(SESSION_USER_KEY);
     setPassportToken(null);
     setTourStep(null);
@@ -688,6 +834,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const handleResetDemoData = useCallback(async () => {
     setLoading(true);
+    try {
+      await fetch('/api/auth/reset-demo', { method: 'POST' });
+    } catch {
+      // ignore if offline
+    }
     const fresh = await resetDatabaseToSeed();
     setDb(fresh);
     if (currentUser) {
@@ -695,7 +846,25 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setCurrentUser(refreshedUser);
       if (refreshedUser) {
         syncSelectionForUser(fresh, refreshedUser);
+        if (refreshedUser.demoPasscodeHint) {
+          try {
+            const resp = await fetch('/api/auth/demo-session', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ userId: refreshedUser.id }),
+            });
+            if (resp.ok) {
+              const payload = (await resp.json()) as { token?: string };
+              if (payload.token) setAuthToken(payload.token);
+            }
+          } catch {
+            // ignore
+          }
+        } else {
+          setAuthToken(null);
+        }
       } else {
+        setAuthToken(null);
         sessionStorage.removeItem(SESSION_USER_KEY);
       }
     } else {
@@ -709,6 +878,81 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       type: 'success',
     });
   }, [currentUser, pushToast, syncSelectionForUser]);
+
+  const fetchBusinessProfile = useCallback(async () => {
+    if (!currentUser) {
+      return { error: 'Not signed in.' };
+    }
+    if (!authToken) {
+      return {
+        error:
+          'Active server session token unavailable. Please sign in with your business credentials to sync profile data.',
+      };
+    }
+    try {
+      const resp = await fetch('/api/business/profile', {
+        method: 'GET',
+        headers: {
+          Authorization: `Bearer ${authToken}`,
+        },
+      });
+      const payload = (await resp.json()) as BusinessProfileResponse & { error?: string };
+      if (!resp.ok) {
+        return { error: payload.error || 'Failed to load business profile.' };
+      }
+      if (db && payload.organization) {
+        const nextDb = syncAuthenticatedOrgAndLogin(
+          db,
+          currentUser,
+          payload.organization,
+          payload.account?.lastLoginAt ?? undefined
+        );
+        setDb(nextDb);
+      }
+      return { data: payload };
+    } catch {
+      return { error: 'Network error while retrieving business profile.' };
+    }
+  }, [authToken, currentUser, db]);
+
+  const updateBusinessProfile = useCallback(
+    async (updates: BusinessProfileUpdateInput) => {
+      if (!currentUser || !db) {
+        return { error: 'Not signed in.' };
+      }
+      if (!authToken) {
+        return {
+          error:
+            'Your session requires credential verification before saving profile changes. Please sign out and sign back in.',
+        };
+      }
+      try {
+        const resp = await fetch('/api/business/profile', {
+          method: 'PUT',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${authToken}`,
+          },
+          body: JSON.stringify(updates),
+        });
+        const payload = (await resp.json()) as BusinessProfileResponse & { error?: string };
+        if (!resp.ok) {
+          return { error: payload.error || 'Failed to update business profile.' };
+        }
+        const nextDb = applyOrganizationProfileUpdate(db, currentUser, payload.organization);
+        setDb(nextDb);
+        pushToast({
+          title: 'Business profile updated',
+          message: `${payload.organization.name} details saved successfully.`,
+          type: 'success',
+        });
+        return { data: payload };
+      } catch {
+        return { error: 'Network error while saving business profile.' };
+      }
+    },
+    [authToken, currentUser, db, pushToast]
+  );
 
   const startTour = useCallback(() => {
     if (!currentUser && db) {
@@ -1428,6 +1672,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         startTour,
         setTourStep,
         handleResetDemoData,
+        fetchBusinessProfile,
+        updateBusinessProfile,
         actions: {
           createProductAndBatch: createProductAndBatchAction,
           createBatch: createBatchAction,

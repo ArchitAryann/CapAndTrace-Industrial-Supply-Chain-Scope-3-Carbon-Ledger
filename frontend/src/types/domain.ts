@@ -54,6 +54,20 @@ export interface Organization {
   industryFocus?: IndustryType;
   contactEmail: string;
   registrationCode?: string;
+  contactNumber?: string;
+  website?: string;
+  description?: string;
+  logoDataUrl?: string;
+  registeredAddress?: string;
+  city?: string;
+  state?: string;
+  country?: string;
+  postalCode?: string;
+  businessLocation?: string;
+  accountStatus?: 'Active' | 'Pending Verification' | 'Suspended';
+  verificationStatus?: 'Verified' | 'Pending Review' | 'Unverified';
+  createdAt?: string;
+  updatedAt?: string;
 }
 
 export interface User {
@@ -65,6 +79,63 @@ export interface User {
   title: string;
   passwordHash?: string;
   demoPasscodeHint?: string;
+  createdAt?: string;
+  lastLoginAt?: string;
+}
+
+export interface BusinessProfileAccountInfo {
+  id: string;
+  name: string;
+  email: string;
+  role: Role;
+  title: string;
+  organizationId: string;
+  createdAt: string;
+  lastLoginAt: string | null;
+  verificationStatus: 'Verified' | 'Pending Review' | 'Unverified';
+}
+
+export interface BusinessOperationalStats {
+  totalProducts: number;
+  totalRawMaterials: number;
+  totalSuppliers: number;
+  totalIncomingDeliveries: number;
+  totalOutgoingDeliveries: number;
+  totalCarbonRecords: number;
+  totalEmissionsKg: number;
+}
+
+export interface BusinessCarbonSummary {
+  totalCo2eKg: number;
+  scope1Kg: number;
+  scope2Kg: number;
+  scope3Kg: number;
+  carbonRecordsCount: number;
+  mostRecentEntryDate: string | null;
+  mostRecentEntryLabel: string | null;
+}
+
+export interface BusinessProfileResponse {
+  organization: Organization;
+  account: BusinessProfileAccountInfo;
+  operations: BusinessOperationalStats;
+  carbonSummary: BusinessCarbonSummary;
+}
+
+export interface BusinessProfileUpdateInput {
+  name: string;
+  contactEmail: string;
+  contactNumber?: string;
+  website?: string;
+  industryFocus?: IndustryType;
+  description?: string;
+  registeredAddress?: string;
+  city?: string;
+  state?: string;
+  country?: string;
+  postalCode?: string;
+  businessLocation?: string;
+  logoDataUrl?: string;
 }
 
 export interface TemplateField {

@@ -8,6 +8,7 @@ import {
   Bell,
   BookOpen,
   Boxes,
+  Building2,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
@@ -270,6 +271,8 @@ function getBreadcrumbMeta(
       return { section: 'Supply Ledger', page: 'Product Traceability' };
     case 'reports':
       return { section: 'Supply Ledger', page: 'QR Product Passport' };
+    case 'business-profile':
+      return { section: 'Account', page: 'Business Profile' };
     case 'admin':
       return { section: 'Settings', page: 'Admin Console' };
     case 'architecture':
@@ -497,6 +500,30 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
           </div>
         );
       })}
+
+      <div className="pt-2 mt-2 border-t border-slate-200 dark:border-slate-800">
+        <button
+          type="button"
+          onClick={() => {
+            navigateTo('business-profile');
+            setMobileMenuOpen(false);
+          }}
+          className={`w-full flex items-center gap-2.5 px-3 py-2.5 text-sm font-semibold rounded-lg transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 ${
+            activeView === 'business-profile'
+              ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300'
+              : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800/60'
+          }`}
+        >
+          <Building2
+            className={`w-4 h-4 shrink-0 ${
+              activeView === 'business-profile'
+                ? 'text-emerald-600 dark:text-emerald-400'
+                : 'text-slate-500 dark:text-slate-400'
+            }`}
+          />
+          <span className="truncate">Business Profile</span>
+        </button>
+      </div>
     </nav>
   );
 
@@ -547,6 +574,23 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
           </div>
 
           <div className="p-1.5 space-y-0.5 text-xs">
+            <button
+              type="button"
+              onClick={() => {
+                navigateTo('business-profile');
+                setProfileMenuOpen(false);
+                setMobileMenuOpen(false);
+              }}
+              className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg transition-colors text-left ${
+                activeView === 'business-profile'
+                  ? 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 font-semibold'
+                  : 'text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+              }`}
+            >
+              <Building2 className="w-3.5 h-3.5" />
+              <span>Business Profile</span>
+            </button>
+
             {currentUser.role === 'admin' && (
               <button
                 type="button"
