@@ -138,6 +138,32 @@ export interface BusinessProfileUpdateInput {
   logoDataUrl?: string;
 }
 
+export interface AssistantDestination {
+  view: string;
+  supplyTab?: 'inventory' | 'procurement' | 'incoming' | 'outgoing' | 'ledger';
+  label: string;
+  section: string;
+}
+
+export interface AssistantNavigationResponse {
+  intent: string;
+  shouldNavigate: boolean;
+  needsClarification: boolean;
+  reply: string;
+  destination: AssistantDestination | null;
+  followUpSuggestions: string[];
+}
+
+export interface AssistantChatMessage {
+  id: string;
+  role: 'user' | 'assistant';
+  text: string;
+  timestamp: string;
+  navigatedTo?: AssistantDestination | null;
+  suggestions?: string[];
+  isError?: boolean;
+}
+
 export interface TemplateField {
   key: string;
   label: string;

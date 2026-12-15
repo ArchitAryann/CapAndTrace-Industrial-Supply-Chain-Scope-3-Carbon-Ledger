@@ -35,6 +35,7 @@ import {
   X,
 } from 'lucide-react';
 import { useApp, type NavView, type SupplyModuleTab } from '../context/AppContext';
+import { CapAndTraceAssistant } from '../components/CapAndTraceAssistant';
 import { getVisibleBatchesForUser, getVisibleNotificationsForUser } from '../services/repository';
 import type { Role } from '../types/domain';
 
@@ -984,9 +985,12 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
         <main className="flex-1 p-4 sm:p-6 lg:p-7 max-w-7xl w-full mx-auto">{children}</main>
       </div>
 
+      {/* Floating AI Website Navigation Assistant */}
+      <CapAndTraceAssistant />
+
       {/* Toast Stack */}
       <div
-        className="no-print fixed bottom-4 right-4 z-50 flex flex-col gap-2 max-w-sm w-full pointer-events-none"
+        className="no-print fixed top-16 right-4 z-50 flex flex-col gap-2 max-w-sm w-full pointer-events-none"
         aria-live="polite"
       >
         {toasts.map((t) => (

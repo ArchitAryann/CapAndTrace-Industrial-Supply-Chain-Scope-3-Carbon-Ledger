@@ -44,6 +44,8 @@ import {
 import type { ActivityLineInput } from '../services/calculationEngine';
 import type {
   AdminThresholds,
+  AssistantChatMessage,
+  AssistantNavigationResponse,
   Batch,
   BusinessProfileResponse,
   BusinessProfileUpdateInput,
@@ -154,6 +156,14 @@ interface AppContextValue {
   updateBusinessProfile: (
     updates: BusinessProfileUpdateInput
   ) => Promise<{ data?: BusinessProfileResponse; error?: string }>;
+  assistantOpen: boolean;
+  assistantMinimized: boolean;
+  assistantMessages: AssistantChatMessage[];
+  assistantLoading: boolean;
+  setAssistantOpen: (open: boolean) => void;
+  setAssistantMinimized: (minimized: boolean) => void;
+  sendAssistantMessage: (message: string) => Promise<void>;
+  resetAssistantChat: () => void;
   actions: {
     createProductAndBatch: (input: {
       name: string;
@@ -450,6 +460,29 @@ function parseViewFromUrl(): { view: NavView | null; supplyTab: SupplyModuleTab 
   }
 }
 
+const ASSISTANT_WELCOME_MESSAGE =
+  "Hello! I'm your CapAndTrace AI Assistant. I can help you navigate your dashboard, monitor carbon emissions, manage your supply chain ledger, and find anything you need. What would you like to do today?";
+
+const INITIAL_SUGGESTED_PROMPTS = [
+  'View my carbon emissions',
+  'Upload an electricity bill',
+  'Upload sensor readings',
+  'View my product ledger',
+  'Track incoming deliveries',
+  'Check outgoing deliveries',
+  'View my business profile',
+];
+
+function createWelcomeMessage(): AssistantChatMessage {
+  return {
+    id: 'assistant-welcome',
+    role: 'assistant',
+    text: ASSISTANT_WELCOME_MESSAGE,
+    timestamp: new Date().toISOString(),
+    suggestions: INITIAL_SUGGESTED_PROMPTS,
+  };
+}
+
 const SESSION_USER_KEY = 'capandtrace_session_user_id';
 
 export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
@@ -471,6 +504,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   });
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const [tourStep, setTourStep] = useState<number | null>(null);
+  const [assistantOpen, setAssistantOpen] = useState<boolean>(false);
+  const [assistantMinimized, setAssistantMinimized] = useState<boolean>(false);
+  const [assistantLoading, setAssistantLoading] = useState<boolean>(false);
+  const [assistantMessages, setAssistantMessages] = useState<AssistantChatMessage[]>(() => [
+    createWelcomeMessage(),
+  ]);
 
   const pushToast = useCallback((toast: Omit<ToastItem, 'id'>) => {
     const id = `toast-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
@@ -660,6 +699,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setCurrentUser(user);
       sessionStorage.setItem(SESSION_USER_KEY, user.id);
       setPassportToken(null);
+      setAssistantMessages([createWelcomeMessage()]);
+      setAssistantMinimized(false);
       syncSelectionForUser(database, user);
       setActiveViewState('business-home');
       syncUrlHistory('business-home', undefined, true);
@@ -828,6 +869,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     sessionStorage.removeItem(SESSION_USER_KEY);
     setPassportToken(null);
     setTourStep(null);
+    setAssistantOpen(false);
+    setAssistantMinimized(false);
+    setAssistantMessages([createWelcomeMessage()]);
     setActiveViewState('business-home');
     syncUrlHistory('business-home', undefined, true);
   }, [syncUrlHistory]);
@@ -952,6 +996,151 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
     },
     [authToken, currentUser, db, pushToast]
+  );
+
+  const resetAssistantChat = useCallback(() => {
+    setAssistantMessages([createWelcomeMessage()]);
+  }, []);
+
+  const sendAssistantMessage = useCallback(
+    async (rawInput: string) => {
+      const trimmed = rawInput.trim();
+      if (!trimmed || !currentUser || assistantLoading) return;
+
+      const userMsg: AssistantChatMessage = {
+        id: `usr-msg-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        role: 'user',
+        text: trimmed,
+        timestamp: new Date().toISOString(),
+      };
+
+      const historySnapshot = assistantMessages
+        .filter((m) => !m.isError && m.id !== 'assistant-welcome')
+        .slice(-10)
+        .map((m) => ({ role: m.role, text: m.text }));
+
+      setAssistantMessages((prev) => [...prev, userMsg]);
+      setAssistantLoading(true);
+
+      let activeToken = authToken;
+      if (!activeToken && currentUser.demoPasscodeHint) {
+        try {
+          const demoResp = await fetch('/api/auth/demo-session', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ userId: currentUser.id }),
+          });
+          if (demoResp.ok) {
+            const demoPayload = (await demoResp.json()) as { token?: string };
+            if (demoPayload.token) {
+              activeToken = demoPayload.token;
+              setAuthToken(demoPayload.token);
+            }
+          }
+        } catch {
+          // Handled cleanly below
+        }
+      }
+
+      if (!activeToken) {
+        setAssistantMessages((prev) => [
+          ...prev,
+          {
+            id: `ast-err-${Date.now()}`,
+            role: 'assistant',
+            text: 'Your active server session is unavailable. Please sign out and sign back in with your business credentials to use the AI Assistant.',
+            timestamp: new Date().toISOString(),
+            isError: true,
+          },
+        ]);
+        setAssistantLoading(false);
+        return;
+      }
+
+      try {
+        const resp = await fetch('/api/ai/navigate', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${activeToken}`,
+          },
+          body: JSON.stringify({
+            message: trimmed,
+            currentView: activeView,
+            currentSupplyTab: activeView === 'supply-chain-ledger' ? supplyLedgerTab : undefined,
+            history: historySnapshot,
+          }),
+        });
+
+        const payload = (await resp.json()) as AssistantNavigationResponse & { error?: string };
+        if (!resp.ok) {
+          setAssistantMessages((prev) => [
+            ...prev,
+            {
+              id: `ast-err-${Date.now()}`,
+              role: 'assistant',
+              text: payload.error || 'Unable to process your request right now. Please try again.',
+              timestamp: new Date().toISOString(),
+              isError: true,
+            },
+          ]);
+          setAssistantLoading(false);
+          return;
+        }
+
+        let navigatedDestination: AssistantNavigationResponse['destination'] = null;
+        if (payload.shouldNavigate && payload.destination) {
+          const targetView = payload.destination.view as NavView;
+          const targetTab = payload.destination.supplyTab;
+
+          const isValidView = VALID_NAV_VIEWS.has(targetView);
+          const isValidTab = !targetTab || VALID_SUPPLY_TABS.has(targetTab);
+          const rolePermitted =
+            !(targetView === 'admin' && currentUser.role !== 'admin') &&
+            !(targetView === 'reports' && currentUser.role === 'supplier') &&
+            !(targetView === 'review' && currentUser.role === 'supplier');
+
+          if (isValidView && isValidTab && rolePermitted) {
+            navigateTo(targetView, targetTab);
+            navigatedDestination = payload.destination;
+          }
+        }
+
+        setAssistantMessages((prev) => [
+          ...prev,
+          {
+            id: `ast-msg-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            role: 'assistant',
+            text: payload.reply,
+            timestamp: new Date().toISOString(),
+            navigatedTo: navigatedDestination,
+            suggestions: payload.followUpSuggestions,
+          },
+        ]);
+      } catch {
+        setAssistantMessages((prev) => [
+          ...prev,
+          {
+            id: `ast-err-${Date.now()}`,
+            role: 'assistant',
+            text: 'Network error while contacting the CapAndTrace AI Assistant. Please check your connection and try again.',
+            timestamp: new Date().toISOString(),
+            isError: true,
+          },
+        ]);
+      } finally {
+        setAssistantLoading(false);
+      }
+    },
+    [
+      activeView,
+      assistantLoading,
+      assistantMessages,
+      authToken,
+      currentUser,
+      navigateTo,
+      supplyLedgerTab,
+    ]
   );
 
   const startTour = useCallback(() => {
@@ -1674,6 +1863,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         handleResetDemoData,
         fetchBusinessProfile,
         updateBusinessProfile,
+        assistantOpen,
+        assistantMinimized,
+        assistantMessages,
+        assistantLoading,
+        setAssistantOpen,
+        setAssistantMinimized,
+        sendAssistantMessage,
+        resetAssistantChat,
         actions: {
           createProductAndBatch: createProductAndBatchAction,
           createBatch: createBatchAction,

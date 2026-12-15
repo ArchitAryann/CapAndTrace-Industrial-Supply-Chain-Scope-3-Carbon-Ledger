@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { handleAiNavigate } from '../controllers/aiNavigationController.ts';
 import { handleExplainAnomaly } from '../controllers/anomalyController.ts';
 import {
   handleAuthLogin,
@@ -24,6 +25,8 @@ apiRouter.post('/auth/login', handleAuthLogin);
 apiRouter.post('/auth/demo-session', handleDemoSession);
 apiRouter.post('/auth/register', handleAuthRegister);
 apiRouter.post('/auth/reset-demo', handleResetDemoProfiles);
+
+apiRouter.post('/ai/navigate', requireBusinessAuth, handleAiNavigate);
 
 apiRouter.get('/business/profile', requireBusinessAuth, handleGetBusinessProfile);
 apiRouter.get('/business/profile/:orgId', requireBusinessAuth, handleGetBusinessProfile);
