@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import {
   addOrUpdateBomComponent,
   addOrUpdateEmissionFactor,
@@ -41,10 +41,23 @@ import {
   updateInventoryStockOrStatus,
   updateOutgoingDeliveryStatus,
 } from '../services/repository';
+import {
+  ASSISTANT_WELCOME_MESSAGE,
+  DEFAULT_SUGGESTED_PROMPTS,
+  ROUTE_KNOWLEDGE_BASE,
+  getContextualSuggestionsForPage,
+} from '../data/chatbotKnowledgeBase';
+import {
+  isRolePermittedForRoute,
+  matchLocalChatbotResponse,
+  normalizeChatbotQuery,
+  type ResolvedDestination,
+} from '../services/chatbotIntentMatcher';
 import type { ActivityLineInput } from '../services/calculationEngine';
 import type {
   AdminThresholds,
   AssistantChatMessage,
+  AssistantDestination,
   AssistantNavigationResponse,
   Batch,
   BusinessProfileResponse,
@@ -163,6 +176,7 @@ interface AppContextValue {
   setAssistantOpen: (open: boolean) => void;
   setAssistantMinimized: (minimized: boolean) => void;
   sendAssistantMessage: (message: string) => Promise<void>;
+  navigateToAssistantDestination: (dest: AssistantDestination) => boolean;
   resetAssistantChat: () => void;
   actions: {
     createProductAndBatch: (input: {
@@ -460,28 +474,28 @@ function parseViewFromUrl(): { view: NavView | null; supplyTab: SupplyModuleTab 
   }
 }
 
-const ASSISTANT_WELCOME_MESSAGE =
-  "Hello! I'm your CapAndTrace AI Assistant. I can help you navigate your dashboard, monitor carbon emissions, manage your supply chain ledger, and find anything you need. What would you like to do today?";
-
-const INITIAL_SUGGESTED_PROMPTS = [
-  'View my carbon emissions',
-  'Upload an electricity bill',
-  'Upload sensor readings',
-  'View my product ledger',
-  'Track incoming deliveries',
-  'Check outgoing deliveries',
-  'View my business profile',
-];
-
-function createWelcomeMessage(): AssistantChatMessage {
+function createWelcomeMessage(role?: User['role']): AssistantChatMessage {
+  const prompts = role === 'supplier'
+    ? DEFAULT_SUGGESTED_PROMPTS.filter(
+        (p) => !/review & validation|qr product passport|admin console/i.test(p)
+      )
+    : DEFAULT_SUGGESTED_PROMPTS;
   return {
     id: 'assistant-welcome',
     role: 'assistant',
     text: ASSISTANT_WELCOME_MESSAGE,
     timestamp: new Date().toISOString(),
-    suggestions: INITIAL_SUGGESTED_PROMPTS,
+    suggestions: prompts,
   };
 }
+
+interface ClientGeminiCacheEntry {
+  expiresAt: number;
+  payload: AssistantNavigationResponse;
+}
+
+const CLIENT_GEMINI_CACHE_TTL_MS = 10 * 60 * 1000;
+const CLIENT_GEMINI_CACHE_MAX = 100;
 
 const SESSION_USER_KEY = 'capandtrace_session_user_id';
 
@@ -510,6 +524,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [assistantMessages, setAssistantMessages] = useState<AssistantChatMessage[]>(() => [
     createWelcomeMessage(),
   ]);
+  const pendingAssistantDestRef = useRef<ResolvedDestination | null>(null);
+  const clientGeminiCacheRef = useRef<Map<string, ClientGeminiCacheEntry>>(new Map());
 
   const pushToast = useCallback((toast: Omit<ToastItem, 'id'>) => {
     const id = `toast-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
@@ -699,7 +715,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setCurrentUser(user);
       sessionStorage.setItem(SESSION_USER_KEY, user.id);
       setPassportToken(null);
-      setAssistantMessages([createWelcomeMessage()]);
+      pendingAssistantDestRef.current = null;
+      setAssistantMessages([createWelcomeMessage(user.role)]);
       setAssistantMinimized(false);
       syncSelectionForUser(database, user);
       setActiveViewState('business-home');
@@ -869,6 +886,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     sessionStorage.removeItem(SESSION_USER_KEY);
     setPassportToken(null);
     setTourStep(null);
+    pendingAssistantDestRef.current = null;
+    clientGeminiCacheRef.current.clear();
     setAssistantOpen(false);
     setAssistantMinimized(false);
     setAssistantMessages([createWelcomeMessage()]);
@@ -999,8 +1018,41 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   );
 
   const resetAssistantChat = useCallback(() => {
-    setAssistantMessages([createWelcomeMessage()]);
-  }, []);
+    pendingAssistantDestRef.current = null;
+    setAssistantMessages([createWelcomeMessage(currentUser?.role)]);
+  }, [currentUser?.role]);
+
+  const navigateToAssistantDestination = useCallback(
+    (dest: AssistantDestination): boolean => {
+      if (!currentUser) return false;
+      const targetView = dest.view as NavView;
+      const targetTab = dest.supplyTab;
+
+      const isValidView = VALID_NAV_VIEWS.has(targetView);
+      const isValidTab = !targetTab || VALID_SUPPLY_TABS.has(targetTab);
+      if (!isValidView || !isValidTab) return false;
+
+      const routeEntry = Object.values(ROUTE_KNOWLEDGE_BASE).find(
+        (entry) => entry.view === targetView && (entry.supplyTab ?? undefined) === (targetTab ?? undefined)
+      );
+      if (!routeEntry) return false;
+
+      const perm = isRolePermittedForRoute(routeEntry, currentUser.role);
+      if (!perm.permitted) {
+        pushToast({
+          title: 'Access restricted',
+          message: perm.reason || 'Your current role does not have access to that section.',
+          type: 'warning',
+        });
+        return false;
+      }
+
+      navigateTo(targetView, targetTab);
+      pendingAssistantDestRef.current = null;
+      return true;
+    },
+    [currentUser, navigateTo, pushToast]
+  );
 
   const sendAssistantMessage = useCallback(
     async (rawInput: string) => {
@@ -1020,7 +1072,84 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         .map((m) => ({ role: m.role, text: m.text }));
 
       setAssistantMessages((prev) => [...prev, userMsg]);
+
+      // Level 1 & Level 2: Run local knowledge base & rule-based navigation matching first.
+      // Works instantaneously with zero Gemini API calls and full offline support.
+      const localMatch = matchLocalChatbotResponse({
+        message: trimmed,
+        currentView: activeView,
+        currentSupplyTab: activeView === 'supply-chain-ledger' ? supplyLedgerTab : undefined,
+        userRole: currentUser.role,
+        userName: currentUser.name,
+        pendingDestination: pendingAssistantDestRef.current,
+      });
+
+      if (localMatch.matched) {
+        let navigatedDestination: AssistantDestination | null = null;
+        if (localMatch.shouldNavigate && localMatch.destination) {
+          const moved = navigateToAssistantDestination(localMatch.destination);
+          if (moved) {
+            navigatedDestination = localMatch.destination;
+          }
+        }
+        pendingAssistantDestRef.current = localMatch.pendingDestination;
+
+        setAssistantMessages((prev) => [
+          ...prev,
+          {
+            id: `ast-msg-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            role: 'assistant',
+            text: localMatch.reply,
+            timestamp: new Date().toISOString(),
+            navigatedTo: navigatedDestination,
+            breadcrumbDestination: localMatch.breadcrumbDestination,
+            suggestions: localMatch.followUpSuggestions,
+            source: localMatch.source,
+          },
+        ]);
+        return;
+      }
+
+      // Check client-side cache for repeated standalone Gemini fallback queries
+      const canCache = historySnapshot.length === 0 && !pendingAssistantDestRef.current;
+      const cacheKey = canCache
+        ? `${currentUser.role}|${activeView}|${activeView === 'supply-chain-ledger' ? supplyLedgerTab : ''}|${normalizeChatbotQuery(trimmed)}`
+        : '';
+
+      if (canCache) {
+        const cached = clientGeminiCacheRef.current.get(cacheKey);
+        if (cached && Date.now() <= cached.expiresAt) {
+          const payload = cached.payload;
+          let navigatedDestination: AssistantDestination | null = null;
+          if (payload.shouldNavigate && payload.destination) {
+            const moved = navigateToAssistantDestination(payload.destination);
+            if (moved) navigatedDestination = payload.destination;
+          }
+          setAssistantMessages((prev) => [
+            ...prev,
+            {
+              id: `ast-msg-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+              role: 'assistant',
+              text: payload.reply,
+              timestamp: new Date().toISOString(),
+              navigatedTo: navigatedDestination,
+              breadcrumbDestination: payload.breadcrumbDestination ?? null,
+              suggestions: payload.followUpSuggestions,
+              source: payload.source ?? 'gemini',
+            },
+          ]);
+          return;
+        }
+        if (cached) clientGeminiCacheRef.current.delete(cacheKey);
+      }
+
+      // Level 3: Escalate unmatched question to Gemini AI via authenticated backend endpoint
       setAssistantLoading(true);
+      const fallbackPrompts = getContextualSuggestionsForPage(
+        activeView,
+        supplyLedgerTab,
+        currentUser.role
+      ).slice(0, 3);
 
       let activeToken = authToken;
       if (!activeToken && currentUser.demoPasscodeHint) {
@@ -1048,8 +1177,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           {
             id: `ast-err-${Date.now()}`,
             role: 'assistant',
-            text: 'Your active server session is unavailable. Please sign out and sign back in with your business credentials to use the AI Assistant.',
+            text: "That question isn't in the offline built-in guide, and an active server session is required to query Gemini AI. Please sign in with your business credentials — in the meantime, all built-in navigation commands and FAQs continue working below.",
             timestamp: new Date().toISOString(),
+            suggestions: fallbackPrompts,
             isError: true,
           },
         ]);
@@ -1069,18 +1199,33 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             currentView: activeView,
             currentSupplyTab: activeView === 'supply-chain-ledger' ? supplyLedgerTab : undefined,
             history: historySnapshot,
+            pendingDestination: pendingAssistantDestRef.current
+              ? {
+                  view: pendingAssistantDestRef.current.view,
+                  supplyTab: pendingAssistantDestRef.current.supplyTab,
+                }
+              : null,
           }),
         });
 
-        const payload = (await resp.json()) as AssistantNavigationResponse & { error?: string };
+        const payload = (await resp.json()) as AssistantNavigationResponse & {
+          error?: string;
+          fallbackSuggestions?: string[];
+        };
         if (!resp.ok) {
           setAssistantMessages((prev) => [
             ...prev,
             {
               id: `ast-err-${Date.now()}`,
               role: 'assistant',
-              text: payload.error || 'Unable to process your request right now. Please try again.',
+              text:
+                payload.error ||
+                'Unable to reach Gemini AI right now. You can continue navigating with built-in commands and FAQs below.',
               timestamp: new Date().toISOString(),
+              suggestions:
+                payload.fallbackSuggestions && payload.fallbackSuggestions.length > 0
+                  ? payload.fallbackSuggestions
+                  : fallbackPrompts,
               isError: true,
             },
           ]);
@@ -1088,22 +1233,44 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           return;
         }
 
-        let navigatedDestination: AssistantNavigationResponse['destination'] = null;
+        if (canCache) {
+          const cache = clientGeminiCacheRef.current;
+          if (cache.size >= CLIENT_GEMINI_CACHE_MAX) {
+            const oldest = cache.keys().next().value;
+            if (oldest) cache.delete(oldest);
+          }
+          cache.set(cacheKey, {
+            expiresAt: Date.now() + CLIENT_GEMINI_CACHE_TTL_MS,
+            payload,
+          });
+        }
+
+        let navigatedDestination: AssistantDestination | null = null;
         if (payload.shouldNavigate && payload.destination) {
-          const targetView = payload.destination.view as NavView;
-          const targetTab = payload.destination.supplyTab;
-
-          const isValidView = VALID_NAV_VIEWS.has(targetView);
-          const isValidTab = !targetTab || VALID_SUPPLY_TABS.has(targetTab);
-          const rolePermitted =
-            !(targetView === 'admin' && currentUser.role !== 'admin') &&
-            !(targetView === 'reports' && currentUser.role === 'supplier') &&
-            !(targetView === 'review' && currentUser.role === 'supplier');
-
-          if (isValidView && isValidTab && rolePermitted) {
-            navigateTo(targetView, targetTab);
+          const moved = navigateToAssistantDestination(payload.destination);
+          if (moved) {
             navigatedDestination = payload.destination;
           }
+        }
+
+        if (payload.pendingDestination) {
+          const matchedEntry = Object.values(ROUTE_KNOWLEDGE_BASE).find(
+            (e) =>
+              e.view === payload.pendingDestination!.view &&
+              (e.supplyTab ?? undefined) === (payload.pendingDestination!.supplyTab ?? undefined)
+          );
+          pendingAssistantDestRef.current = matchedEntry
+            ? {
+                view: matchedEntry.view,
+                supplyTab: matchedEntry.supplyTab,
+                label: matchedEntry.pageName,
+                section: matchedEntry.parentMenu,
+                breadcrumb: matchedEntry.breadcrumb,
+                routePath: matchedEntry.routePath,
+              }
+            : null;
+        } else {
+          pendingAssistantDestRef.current = null;
         }
 
         setAssistantMessages((prev) => [
@@ -1114,7 +1281,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             text: payload.reply,
             timestamp: new Date().toISOString(),
             navigatedTo: navigatedDestination,
+            breadcrumbDestination: payload.breadcrumbDestination ?? payload.destination ?? null,
             suggestions: payload.followUpSuggestions,
+            source: payload.source ?? 'gemini',
           },
         ]);
       } catch {
@@ -1123,8 +1292,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           {
             id: `ast-err-${Date.now()}`,
             role: 'assistant',
-            text: 'Network error while contacting the CapAndTrace AI Assistant. Please check your connection and try again.',
+            text: "You appear to be offline or the server couldn't be reached for Gemini AI fallback. Built-in navigation commands and FAQs still work right here.",
             timestamp: new Date().toISOString(),
+            suggestions: fallbackPrompts,
             isError: true,
           },
         ]);
@@ -1138,7 +1308,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       assistantMessages,
       authToken,
       currentUser,
-      navigateTo,
+      navigateToAssistantDestination,
       supplyLedgerTab,
     ]
   );
@@ -1870,6 +2040,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setAssistantOpen,
         setAssistantMinimized,
         sendAssistantMessage,
+        navigateToAssistantDestination,
         resetAssistantChat,
         actions: {
           createProductAndBatch: createProductAndBatchAction,

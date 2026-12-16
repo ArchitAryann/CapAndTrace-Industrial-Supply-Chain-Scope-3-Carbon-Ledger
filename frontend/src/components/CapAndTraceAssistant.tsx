@@ -3,45 +3,48 @@ import {
   AlertCircle,
   ArrowRight,
   Bot,
+  CheckCircle2,
   Compass,
   Maximize2,
   Minus,
+  Navigation,
   RotateCcw,
   Send,
   X,
 } from 'lucide-react';
 import { useApp, type NavView, type SupplyModuleTab } from '../context/AppContext';
+import { getContextualSuggestionsForPage } from '../data/chatbotKnowledgeBase';
 
 function getCurrentPageTitle(activeView: NavView, supplyLedgerTab: SupplyModuleTab): string {
   switch (activeView) {
     case 'business-home':
       return 'Dashboard Home';
     case 'dashboard':
-      return 'Carbon Emissions Dashboard';
+      return 'Carbon Overview';
     case 'factory-overview':
-      return 'Factory Emission Overview';
+      return 'Factory Facilities';
     case 'bill-upload':
-      return 'Bill Upload & Calculation';
+      return 'Upload Bills';
     case 'sensor-monitoring':
-      return 'Sensor & IoT Monitoring';
+      return 'Sensors & IoT';
     case 'production-analysis':
-      return 'Production-wise Analysis';
+      return 'Production Analysis';
     case 'products':
       return 'BOM Emissions';
     case 'review':
       return 'Review & Validation';
     case 'factory-anomalies':
-      return 'Anomaly Detection';
+      return 'Factory Anomalies';
     case 'scenarios':
       return 'Emission Scenarios';
     case 'factory-reports':
       return 'Carbon Reports';
     case 'supplier':
-      return 'Supplier Data Portal';
+      return 'Supplier Activity Portal';
     case 'supply-chain-ledger': {
       const labels: Record<SupplyModuleTab, string> = {
-        ledger: 'Supply Ledger Overview',
-        inventory: 'Product Ledger',
+        ledger: 'Ledger Overview',
+        inventory: 'Product Records',
         procurement: 'Supplier Records',
         incoming: 'Incoming Deliveries',
         outgoing: 'Outgoing Deliveries',
@@ -75,6 +78,7 @@ export const CapAndTraceAssistant: React.FC = () => {
     setAssistantOpen,
     setAssistantMinimized,
     sendAssistantMessage,
+    navigateToAssistantDestination,
     resetAssistantChat,
   } = useApp();
 
@@ -85,6 +89,16 @@ export const CapAndTraceAssistant: React.FC = () => {
   const currentPageLabel = useMemo(
     () => getCurrentPageTitle(activeView, supplyLedgerTab),
     [activeView, supplyLedgerTab]
+  );
+
+  const contextualPrompts = useMemo(
+    () =>
+      getContextualSuggestionsForPage(
+        activeView,
+        activeView === 'supply-chain-ledger' ? supplyLedgerTab : undefined,
+        currentUser?.role
+      ),
+    [activeView, supplyLedgerTab, currentUser?.role]
   );
 
   useEffect(() => {
@@ -124,6 +138,9 @@ export const CapAndTraceAssistant: React.FC = () => {
       await sendAssistantMessage(lastUser.text);
     }
   };
+
+  const isInitialState =
+    assistantMessages.length === 1 && assistantMessages[0].id === 'assistant-welcome';
 
   // Closed state: Floating bottom-right launcher button
   if (!assistantOpen) {
@@ -199,7 +216,7 @@ export const CapAndTraceAssistant: React.FC = () => {
   return (
     <section
       aria-label="CapAndTrace AI Navigation Assistant"
-      className="no-print fixed bottom-4 right-4 sm:bottom-5 sm:right-5 z-50 w-[calc(100vw-2rem)] sm:w-[410px] h-[min(610px,calc(100vh-5.5rem))] flex flex-col rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shadow-2xl overflow-hidden transition-all duration-200 ease-out motion-reduce:transition-none"
+      className="no-print fixed bottom-4 right-4 sm:bottom-5 sm:right-5 z-50 w-[calc(100vw-2rem)] sm:w-[420px] h-[min(640px,calc(100vh-5.5rem))] flex flex-col rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shadow-2xl overflow-hidden transition-all duration-200 ease-out motion-reduce:transition-none"
     >
       {/* Header */}
       <header className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 bg-slate-900 dark:bg-slate-950 text-white flex items-center justify-between gap-3 shrink-0">
@@ -213,7 +230,7 @@ export const CapAndTraceAssistant: React.FC = () => {
             </h2>
             <p className="text-[11px] text-slate-300 truncate flex items-center gap-1">
               <Compass className="w-3 h-3 text-emerald-400 shrink-0" />
-              <span>Viewing: {currentPageLabel}</span>
+              <span>{currentPageLabel}</span>
             </p>
           </div>
         </div>
@@ -256,16 +273,26 @@ export const CapAndTraceAssistant: React.FC = () => {
       <div className="flex-1 overflow-y-auto px-4 py-4 space-y-4 bg-slate-50/70 dark:bg-slate-950/60">
         {assistantMessages.map((msg, idx) => {
           const isUser = msg.role === 'user';
-          const isLatestAssistant =
-            !isUser && idx === assistantMessages.length - 1;
+          const isLatestAssistant = !isUser && idx === assistantMessages.length - 1;
+          const isWelcome = msg.id === 'assistant-welcome';
+
+          // On the initial welcome message, show page-specific prompts when viewing a specific section,
+          // otherwise show the 7 default prompts.
+          const renderedSuggestions =
+            isWelcome && isInitialState && activeView !== 'business-home'
+              ? contextualPrompts
+              : msg.suggestions;
+
+          const breadcrumbTarget = msg.breadcrumbDestination ?? msg.navigatedTo ?? null;
+          const alreadyNavigated = Boolean(msg.navigatedTo);
+          const breadcrumbLabel =
+            breadcrumbTarget?.breadcrumb ||
+            (breadcrumbTarget ? `${breadcrumbTarget.section} → ${breadcrumbTarget.label}` : '');
 
           return (
-            <div
-              key={msg.id}
-              className={`flex flex-col ${isUser ? 'items-end' : 'items-start'}`}
-            >
+            <div key={msg.id} className={`flex flex-col ${isUser ? 'items-end' : 'items-start'}`}>
               <div
-                className={`max-w-[88%] px-3.5 py-2.5 text-[13px] leading-relaxed ${
+                className={`max-w-[90%] px-3.5 py-2.5 text-[13px] leading-relaxed ${
                   isUser
                     ? 'bg-emerald-600 text-white rounded-2xl rounded-br-sm'
                     : msg.isError
@@ -276,18 +303,32 @@ export const CapAndTraceAssistant: React.FC = () => {
                 {msg.isError && (
                   <div className="flex items-center gap-1.5 text-xs font-semibold text-rose-700 dark:text-rose-300 mb-1">
                     <AlertCircle className="w-3.5 h-3.5 shrink-0" />
-                    <span>Assistant Error</span>
+                    <span>Gemini AI Unavailable</span>
                   </div>
                 )}
 
                 <p className="whitespace-pre-wrap break-words">{msg.text}</p>
 
-                {msg.navigatedTo && (
-                  <div className="mt-2 pt-2 border-t border-slate-200/80 dark:border-slate-800 flex items-center gap-1.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-400">
-                    <ArrowRight className="w-3.5 h-3.5 shrink-0" />
-                    <span>
-                      Navigated to {msg.navigatedTo.section} · {msg.navigatedTo.label}
-                    </span>
+                {/* Clickable Navigation Breadcrumb / Confirmation */}
+                {breadcrumbTarget && (
+                  <div className="mt-2.5 pt-2 border-t border-slate-200/80 dark:border-slate-800">
+                    <button
+                      type="button"
+                      onClick={() => navigateToAssistantDestination(breadcrumbTarget)}
+                      className="w-full flex items-center justify-between gap-2 text-left text-[11px] font-medium text-emerald-700 dark:text-emerald-400 hover:text-emerald-800 dark:hover:text-emerald-300 transition-colors group"
+                    >
+                      <span className="flex items-start gap-1.5 min-w-0">
+                        {alreadyNavigated ? (
+                          <CheckCircle2 className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                        ) : (
+                          <Navigation className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                        )}
+                        <span className="leading-snug break-words">
+                          {alreadyNavigated ? `Opened: ${breadcrumbLabel}` : `Open: ${breadcrumbLabel}`}
+                        </span>
+                      </span>
+                      <ArrowRight className="w-3.5 h-3.5 shrink-0 opacity-70 group-hover:translate-x-0.5 transition-transform" />
+                    </button>
                   </div>
                 )}
 
@@ -304,26 +345,29 @@ export const CapAndTraceAssistant: React.FC = () => {
                 )}
               </div>
 
-              {/* Suggested prompts shown beneath welcome or latest assistant turn */}
-              {isLatestAssistant && msg.suggestions && msg.suggestions.length > 0 && !assistantLoading && (
-                <div className="mt-2.5 flex flex-wrap gap-1.5 max-w-[95%]">
-                  {msg.suggestions.map((prompt) => (
-                    <button
-                      key={prompt}
-                      type="button"
-                      onClick={() => void handleSuggestionClick(prompt)}
-                      className="text-left px-2.5 py-1.5 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:border-emerald-500 dark:hover:border-emerald-500 hover:text-emerald-700 dark:hover:text-emerald-300 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
-                    >
-                      {prompt}
-                    </button>
-                  ))}
-                </div>
-              )}
+              {/* Suggested prompts beneath the latest assistant turn */}
+              {isLatestAssistant &&
+                renderedSuggestions &&
+                renderedSuggestions.length > 0 &&
+                !assistantLoading && (
+                  <div className="mt-2.5 flex flex-wrap gap-1.5 max-w-[96%]">
+                    {renderedSuggestions.map((prompt) => (
+                      <button
+                        key={prompt}
+                        type="button"
+                        onClick={() => void handleSuggestionClick(prompt)}
+                        className="text-left px-2.5 py-1.5 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:border-emerald-500 dark:hover:border-emerald-500 hover:text-emerald-700 dark:hover:text-emerald-300 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
+                      >
+                        {prompt}
+                      </button>
+                    ))}
+                  </div>
+                )}
             </div>
           );
         })}
 
-        {/* Typing Indicator */}
+        {/* Typing Indicator (only visible during Level 3 Gemini fallback requests) */}
         {assistantLoading && (
           <div className="flex items-start">
             <div className="px-3.5 py-2.5 rounded-2xl rounded-bl-sm bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 flex items-center gap-2">
@@ -333,7 +377,7 @@ export const CapAndTraceAssistant: React.FC = () => {
                 <span className="w-1.5 h-1.5 rounded-full bg-emerald-600 dark:bg-emerald-400 animate-bounce" />
               </div>
               <span className="text-xs text-slate-500 dark:text-slate-400">
-                Understanding your request…
+                Thinking with Gemini…
               </span>
             </div>
           </div>
@@ -341,6 +385,38 @@ export const CapAndTraceAssistant: React.FC = () => {
 
         <div ref={messagesEndRef} />
       </div>
+
+      {/* Live Context-Aware Page Strip when user is mid-conversation and browsing pages */}
+      {(() => {
+        if (isInitialState || assistantLoading) return null;
+        const latestMsg = assistantMessages[assistantMessages.length - 1];
+        const latestSet = new Set(
+          (latestMsg?.role === 'assistant' ? latestMsg.suggestions ?? [] : []).map((s) =>
+            s.trim().toLowerCase()
+          )
+        );
+        const remaining = contextualPrompts.filter((p) => !latestSet.has(p.trim().toLowerCase()));
+        if (remaining.length === 0) return null;
+        return (
+          <div className="px-3 py-2 border-t border-slate-200/80 dark:border-slate-800 bg-white/90 dark:bg-slate-900/90 shrink-0">
+            <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-1.5">
+              More for {currentPageLabel}
+            </p>
+            <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+              {remaining.slice(0, 4).map((prompt) => (
+                <button
+                  key={`${activeView}-${supplyLedgerTab}-${prompt}`}
+                  type="button"
+                  onClick={() => void handleSuggestionClick(prompt)}
+                  className="shrink-0 whitespace-nowrap px-2.5 py-1 text-[11px] font-medium rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70 text-slate-700 dark:text-slate-200 hover:border-emerald-500 dark:hover:border-emerald-500 hover:text-emerald-700 dark:hover:text-emerald-300 transition-colors"
+                >
+                  {prompt}
+                </button>
+              ))}
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Input Composer */}
       <form
@@ -354,7 +430,7 @@ export const CapAndTraceAssistant: React.FC = () => {
           onChange={(e) => setInputValue(e.target.value)}
           disabled={assistantLoading}
           maxLength={1000}
-          placeholder="Ask where to go or how to use a feature…"
+          placeholder="Ask a question or where to go…"
           aria-label="Ask CapAndTrace AI Assistant"
           className="flex-1 min-w-0 px-3 py-2 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500 disabled:opacity-60"
         />

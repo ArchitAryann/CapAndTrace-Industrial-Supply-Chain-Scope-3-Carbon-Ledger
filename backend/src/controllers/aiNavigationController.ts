@@ -1,4 +1,9 @@
 import type { Response } from 'express';
+import { ROUTE_KNOWLEDGE_BASE } from '../../../frontend/src/data/chatbotKnowledgeBase.ts';
+import {
+  toResolvedDestination,
+  type ResolvedDestination,
+} from '../../../frontend/src/services/chatbotIntentMatcher.ts';
 import {
   processAiNavigationTurn,
   type ChatHistoryTurn,
@@ -7,6 +12,19 @@ import type { AuthenticatedRequest } from '../services/sessionAuthService.ts';
 
 const MAX_MESSAGE_CHARS = 1000;
 const MAX_HISTORY_TURNS = 12;
+
+function sanitizePendingDestination(raw: unknown): ResolvedDestination | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const obj = raw as Record<string, unknown>;
+  const view = typeof obj.view === 'string' ? obj.view.trim() : '';
+  const supplyTab = typeof obj.supplyTab === 'string' ? obj.supplyTab.trim() : undefined;
+  if (!view) return null;
+
+  const matched = Object.values(ROUTE_KNOWLEDGE_BASE).find(
+    (entry) => entry.view === view && (entry.supplyTab ?? undefined) === supplyTab
+  );
+  return matched ? toResolvedDestination(matched) : null;
+}
 
 export async function handleAiNavigate(req: AuthenticatedRequest, res: Response) {
   if (!req.auth) {
@@ -48,6 +66,8 @@ export async function handleAiNavigate(req: AuthenticatedRequest, res: Response)
     }
   }
 
+  const pendingDestination = sanitizePendingDestination(body.pendingDestination);
+
   const result = await processAiNavigationTurn({
     message: rawMessage,
     currentView,
@@ -56,11 +76,13 @@ export async function handleAiNavigate(req: AuthenticatedRequest, res: Response)
     userRole: req.auth.role,
     userName: req.auth.name,
     organizationId: req.auth.organizationId,
+    pendingDestination,
   });
 
   if (result.error || !result.data) {
     return res.status(result.statusCode).json({
       error: result.error || 'Unable to process AI navigation request.',
+      fallbackSuggestions: result.fallbackSuggestions ?? [],
     });
   }
 

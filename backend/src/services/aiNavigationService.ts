@@ -1,256 +1,22 @@
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
-import { ENV } from '../config/env.ts';
+import {
+  ALL_VALID_INTENTS,
+  DEFAULT_SUGGESTED_PROMPTS,
+  ROUTE_KNOWLEDGE_BASE,
+  type NavigationIntentId,
+} from '../../../frontend/src/data/chatbotKnowledgeBase.ts';
+import {
+  isRolePermittedForRoute,
+  matchLocalChatbotResponse,
+  normalizeChatbotQuery,
+  toResolvedDestination,
+  type AssistantResponseSource,
+  type ResolvedDestination,
+} from '../../../frontend/src/services/chatbotIntentMatcher.ts';
 import type { Role } from '../../../frontend/src/types/domain.ts';
+import { ENV } from '../config/env.ts';
 
-export type NavigationIntentId =
-  | 'NAVIGATE_CARBON_DASHBOARD'
-  | 'NAVIGATE_FACTORY_OVERVIEW'
-  | 'NAVIGATE_BILL_UPLOAD'
-  | 'NAVIGATE_SENSOR_MONITORING'
-  | 'NAVIGATE_PRODUCTION_ANALYSIS'
-  | 'NAVIGATE_BOM_EMISSIONS'
-  | 'NAVIGATE_REVIEW_VALIDATION'
-  | 'NAVIGATE_FACTORY_ANOMALIES'
-  | 'NAVIGATE_EMISSION_SCENARIOS'
-  | 'NAVIGATE_CARBON_REPORTS'
-  | 'NAVIGATE_SUPPLIER_PORTAL'
-  | 'NAVIGATE_PRODUCT_LEDGER'
-  | 'NAVIGATE_SUPPLIER_RECORDS'
-  | 'NAVIGATE_INCOMING_DELIVERIES'
-  | 'NAVIGATE_OUTGOING_DELIVERIES'
-  | 'NAVIGATE_SUPPLY_LEDGER_OVERVIEW'
-  | 'NAVIGATE_PRODUCT_TRACEABILITY'
-  | 'NAVIGATE_QR_PASSPORT'
-  | 'NAVIGATE_BUSINESS_PROFILE'
-  | 'NAVIGATE_BUSINESS_HOME'
-  | 'NAVIGATE_ADMIN_CONSOLE'
-  | 'NAVIGATE_SYSTEM_ARCHITECTURE'
-  | 'NONE';
-
-export type AppRouteView =
-  | 'business-home'
-  | 'dashboard'
-  | 'factory-overview'
-  | 'bill-upload'
-  | 'sensor-monitoring'
-  | 'production-analysis'
-  | 'factory-anomalies'
-  | 'factory-reports'
-  | 'supply-chain-ledger'
-  | 'products'
-  | 'supplier'
-  | 'review'
-  | 'scenarios'
-  | 'ledger'
-  | 'reports'
-  | 'business-profile'
-  | 'admin'
-  | 'architecture';
-
-export type SupplyTab = 'inventory' | 'procurement' | 'incoming' | 'outgoing' | 'ledger';
-
-export interface RouteDestinationSpec {
-  intent: Exclude<NavigationIntentId, 'NONE'>;
-  view: AppRouteView;
-  supplyTab?: SupplyTab;
-  label: string;
-  section: string;
-  summary: string;
-  allowedRoles?: Role[];
-  disallowedRoles?: Role[];
-}
-
-export const INTENT_ROUTE_MAP: Record<Exclude<NavigationIntentId, 'NONE'>, RouteDestinationSpec> = {
-  NAVIGATE_CARBON_DASHBOARD: {
-    intent: 'NAVIGATE_CARBON_DASHBOARD',
-    view: 'dashboard',
-    label: 'Carbon Emissions Dashboard',
-    section: 'Carbon Emissions',
-    summary:
-      'Main carbon monitoring overview displaying total CO2e, Scope 1, Scope 2, and Scope 3 breakdowns, product-wise carbon footprints, supplier emissions, transportation emissions, and historical monthly trends.',
-  },
-  NAVIGATE_FACTORY_OVERVIEW: {
-    intent: 'NAVIGATE_FACTORY_OVERVIEW',
-    view: 'factory-overview',
-    label: 'Factory Emission Overview',
-    section: 'Carbon Emissions',
-    summary:
-      'Plant-level energy and emission summary across facilities, departments, machines, and utility/sensor measurements.',
-  },
-  NAVIGATE_BILL_UPLOAD: {
-    intent: 'NAVIGATE_BILL_UPLOAD',
-    view: 'bill-upload',
-    label: 'Bill Upload & Emission Calculation',
-    section: 'Carbon Emissions',
-    summary:
-      'Upload electricity, diesel, petrol, natural gas, LPG, or water bills/invoices (PDF, image, CSV/XLSX) for automated extraction, verification, and Scope 1/2 emission calculation.',
-  },
-  NAVIGATE_SENSOR_MONITORING: {
-    intent: 'NAVIGATE_SENSOR_MONITORING',
-    view: 'sensor-monitoring',
-    label: 'Sensor & IoT Data Monitoring',
-    section: 'Carbon Emissions',
-    summary:
-      'Import CSV/XLSX/JSON machine and smart-meter readings or configure REST/MQTT IoT streams for automated telemetry-based emission calculations.',
-  },
-  NAVIGATE_PRODUCTION_ANALYSIS: {
-    intent: 'NAVIGATE_PRODUCTION_ANALYSIS',
-    view: 'production-analysis',
-    label: 'Production-wise Emission Analysis',
-    section: 'Carbon Emissions',
-    summary:
-      'Analyze carbon intensity per production stage, machine, department, and manufactured batch volume.',
-  },
-  NAVIGATE_BOM_EMISSIONS: {
-    intent: 'NAVIGATE_BOM_EMISSIONS',
-    view: 'products',
-    label: 'BOM Emissions',
-    section: 'Carbon Emissions',
-    summary:
-      'Manage products, production batches, and multi-tier Bill of Materials (BOM) component trees with recursive Scope 3 emission roll-ups.',
-  },
-  NAVIGATE_REVIEW_VALIDATION: {
-    intent: 'NAVIGATE_REVIEW_VALIDATION',
-    view: 'review',
-    label: 'Review & Validation',
-    section: 'Carbon Emissions',
-    summary:
-      'Review supplier activity submissions, inspect anomaly flags, evaluate data-quality scores (0–100), request supporting evidence, and approve or lock records.',
-    disallowedRoles: ['supplier'],
-  },
-  NAVIGATE_FACTORY_ANOMALIES: {
-    intent: 'NAVIGATE_FACTORY_ANOMALIES',
-    view: 'factory-anomalies',
-    label: 'Anomaly Detection',
-    section: 'Carbon Emissions',
-    summary:
-      'Investigate and resolve factory utility bill, sensor spike, and idle machine emission anomalies.',
-  },
-  NAVIGATE_EMISSION_SCENARIOS: {
-    intent: 'NAVIGATE_EMISSION_SCENARIOS',
-    view: 'scenarios',
-    label: 'Emission Scenarios',
-    section: 'Carbon Emissions',
-    summary:
-      'Simulate decarbonization what-if scenarios such as switching emission factors, greener freight modes, or low-carbon suppliers.',
-  },
-  NAVIGATE_CARBON_REPORTS: {
-    intent: 'NAVIGATE_CARBON_REPORTS',
-    view: 'factory-reports',
-    label: 'Carbon Reports',
-    section: 'Carbon Emissions',
-    summary:
-      'Generate and download Scope 1, 2, and 3 factory emission reports in PDF, XLSX, or CSV format.',
-  },
-  NAVIGATE_SUPPLIER_PORTAL: {
-    intent: 'NAVIGATE_SUPPLIER_PORTAL',
-    view: 'supplier',
-    label: 'Supplier Data Portal',
-    section: 'Carbon Emissions',
-    summary:
-      'Submit component-level primary activity data, attach evidence files, and submit correction revisions for assigned BOM components.',
-  },
-  NAVIGATE_PRODUCT_LEDGER: {
-    intent: 'NAVIGATE_PRODUCT_LEDGER',
-    view: 'supply-chain-ledger',
-    supplyTab: 'inventory',
-    label: 'Product Ledger',
-    section: 'Supply Ledger',
-    summary:
-      'View and record manufactured products, batch stock availability, warehouse locations, and product inventory records in the Supply Chain Ledger.',
-  },
-  NAVIGATE_SUPPLIER_RECORDS: {
-    intent: 'NAVIGATE_SUPPLIER_RECORDS',
-    view: 'supply-chain-ledger',
-    supplyTab: 'procurement',
-    label: 'Supplier & Raw Material Records',
-    section: 'Supply Ledger',
-    summary:
-      'Inspect raw material procurement lots, supplier origins, import source details, purchase order references, and BOM allocations.',
-  },
-  NAVIGATE_INCOMING_DELIVERIES: {
-    intent: 'NAVIGATE_INCOMING_DELIVERIES',
-    view: 'supply-chain-ledger',
-    supplyTab: 'incoming',
-    label: 'Incoming Deliveries',
-    section: 'Supply Ledger',
-    summary:
-      'Track inbound raw material and sub-assembly shipments arriving from suppliers, including transport mode, distance, and estimated freight CO2e.',
-  },
-  NAVIGATE_OUTGOING_DELIVERIES: {
-    intent: 'NAVIGATE_OUTGOING_DELIVERIES',
-    view: 'supply-chain-ledger',
-    supplyTab: 'outgoing',
-    label: 'Outgoing Deliveries',
-    section: 'Supply Ledger',
-    summary:
-      'Track finished product dispatches sent to customers, delivery destinations, carrier tracking references, and outbound logistics emissions.',
-  },
-  NAVIGATE_SUPPLY_LEDGER_OVERVIEW: {
-    intent: 'NAVIGATE_SUPPLY_LEDGER_OVERVIEW',
-    view: 'supply-chain-ledger',
-    supplyTab: 'ledger',
-    label: 'Supply Ledger Overview',
-    section: 'Supply Ledger',
-    summary:
-      'Unified Supply Chain Ledger timeline showing procurement, inventory updates, incoming shipments, and outgoing dispatches.',
-  },
-  NAVIGATE_PRODUCT_TRACEABILITY: {
-    intent: 'NAVIGATE_PRODUCT_TRACEABILITY',
-    view: 'ledger',
-    label: 'Product Traceability (SHA-256 Ledger)',
-    section: 'Supply Ledger',
-    summary:
-      'Inspect the append-only SHA-256 hash-chained audit ledger, verify cryptographic integrity across every event, and review complete product history.',
-  },
-  NAVIGATE_QR_PASSPORT: {
-    intent: 'NAVIGATE_QR_PASSPORT',
-    view: 'reports',
-    label: 'QR Product Passport',
-    section: 'Supply Ledger',
-    summary:
-      'Generate and preview public QR Digital Product Passports and verified batch summary reports without exposing confidential supplier pricing.',
-    disallowedRoles: ['supplier'],
-  },
-  NAVIGATE_BUSINESS_PROFILE: {
-    intent: 'NAVIGATE_BUSINESS_PROFILE',
-    view: 'business-profile',
-    label: 'Business Profile',
-    section: 'Account',
-    summary:
-      'View and edit registered company information, logo, address, read-only account details, operational counts, and Scope 1/2/3 summary.',
-  },
-  NAVIGATE_BUSINESS_HOME: {
-    intent: 'NAVIGATE_BUSINESS_HOME',
-    view: 'business-home',
-    label: 'Dashboard Home',
-    section: 'Home',
-    summary:
-      'Business workspace overview combining Carbon Emissions and Supply Chain Ledger entry points, KPIs, and operational alerts.',
-  },
-  NAVIGATE_ADMIN_CONSOLE: {
-    intent: 'NAVIGATE_ADMIN_CONSOLE',
-    view: 'admin',
-    label: 'Admin Console',
-    section: 'Settings',
-    summary:
-      'Manage versioned emission factors, industry templates, anomaly thresholds, and organization onboarding (Admin role only).',
-    allowedRoles: ['admin'],
-  },
-  NAVIGATE_SYSTEM_ARCHITECTURE: {
-    intent: 'NAVIGATE_SYSTEM_ARCHITECTURE',
-    view: 'architecture',
-    label: 'System Architecture',
-    section: 'Settings',
-    summary:
-      'Inspect the CapAndTrace calculation formulas, SHA-256 ledger design, and multi-tier architecture documentation.',
-  },
-};
-
-const ALL_VALID_INTENTS: NavigationIntentId[] = [
-  ...(Object.keys(INTENT_ROUTE_MAP) as Array<Exclude<NavigationIntentId, 'NONE'>>),
-  'NONE',
-];
+export type { NavigationIntentId };
 
 export interface ChatHistoryTurn {
   role: 'user' | 'assistant';
@@ -265,13 +31,7 @@ export interface AssistantNavigationRequest {
   userRole: Role;
   userName: string;
   organizationId: string;
-}
-
-export interface AssistantNavigationDestination {
-  view: AppRouteView;
-  supplyTab?: SupplyTab;
-  label: string;
-  section: string;
+  pendingDestination?: ResolvedDestination | null;
 }
 
 export interface AssistantNavigationResult {
@@ -279,87 +39,96 @@ export interface AssistantNavigationResult {
   shouldNavigate: boolean;
   needsClarification: boolean;
   reply: string;
-  destination: AssistantNavigationDestination | null;
+  destination: ResolvedDestination | null;
+  breadcrumbDestination: ResolvedDestination | null;
+  pendingDestination: ResolvedDestination | null;
   followUpSuggestions: string[];
+  source: AssistantResponseSource;
+  usedGemini: boolean;
+  cached: boolean;
+  confidence?: number;
+}
+
+interface CacheEntry {
+  expiresAt: number;
+  value: AssistantNavigationResult;
+}
+
+const GEMINI_CACHE_MAX_ENTRIES = 200;
+const GEMINI_CACHE_TTL_MS = 15 * 60 * 1000;
+const geminiResponseCache = new Map<string, CacheEntry>();
+
+function buildCacheKey(input: AssistantNavigationRequest): string {
+  const norm = normalizeChatbotQuery(input.message);
+  return `${input.userRole}|${input.currentView}|${input.currentSupplyTab ?? ''}|${norm}`;
+}
+
+function readGeminiCache(key: string): AssistantNavigationResult | null {
+  const entry = geminiResponseCache.get(key);
+  if (!entry) return null;
+  if (Date.now() > entry.expiresAt) {
+    geminiResponseCache.delete(key);
+    return null;
+  }
+  return entry.value;
+}
+
+function writeGeminiCache(key: string, value: AssistantNavigationResult): void {
+  if (geminiResponseCache.size >= GEMINI_CACHE_MAX_ENTRIES) {
+    const oldestKey = geminiResponseCache.keys().next().value;
+    if (oldestKey) geminiResponseCache.delete(oldestKey);
+  }
+  geminiResponseCache.set(key, {
+    expiresAt: Date.now() + GEMINI_CACHE_TTL_MS,
+    value,
+  });
 }
 
 function describeCurrentPage(currentView: string, currentSupplyTab?: string): string {
   if (currentView === 'supply-chain-ledger') {
-    const match = Object.values(INTENT_ROUTE_MAP).find(
+    const match = Object.values(ROUTE_KNOWLEDGE_BASE).find(
       (spec) => spec.view === 'supply-chain-ledger' && spec.supplyTab === currentSupplyTab
     );
     if (match) {
-      return `${match.label} (${match.section}): ${match.summary}`;
+      return `${match.pageName} (${match.breadcrumb}): ${match.description}`;
     }
-    return `${INTENT_ROUTE_MAP.NAVIGATE_PRODUCT_LEDGER.label}: ${INTENT_ROUTE_MAP.NAVIGATE_PRODUCT_LEDGER.summary}`;
+    const fallback = ROUTE_KNOWLEDGE_BASE.NAVIGATE_PRODUCT_LEDGER;
+    return `${fallback.pageName} (${fallback.breadcrumb}): ${fallback.description}`;
   }
-  const match = Object.values(INTENT_ROUTE_MAP).find((spec) => spec.view === currentView);
+  const match = Object.values(ROUTE_KNOWLEDGE_BASE).find((spec) => spec.view === currentView);
   if (match) {
-    return `${match.label} (${match.section}): ${match.summary}`;
+    return `${match.pageName} (${match.breadcrumb}): ${match.description}`;
   }
   return 'Dashboard Home: Workspace overview with Carbon Emissions and Supply Ledger entry points.';
 }
 
-function isRolePermitted(spec: RouteDestinationSpec, role: Role): { permitted: boolean; reason?: string } {
-  if (spec.allowedRoles && !spec.allowedRoles.includes(role)) {
-    return {
-      permitted: false,
-      reason: `The ${spec.label} is restricted to ${spec.allowedRoles.join(', ')} accounts. Your current role is "${role}".`,
-    };
-  }
-  if (spec.disallowedRoles && spec.disallowedRoles.includes(role)) {
-    return {
-      permitted: false,
-      reason: `The ${spec.label} is not available for "${role}" accounts. As a supplier, you can submit and revise component activity data in the Supplier Data Portal or check your deliveries in the Supply Ledger.`,
-    };
-  }
-  return { permitted: true };
-}
-
 function buildSystemInstruction(input: AssistantNavigationRequest): string {
-  const catalogLines = Object.values(INTENT_ROUTE_MAP)
+  const catalogLines = Object.values(ROUTE_KNOWLEDGE_BASE)
     .map(
       (s) =>
-        `- ${s.intent} -> "${s.label}" (${s.section})${s.allowedRoles ? ` [Roles: ${s.allowedRoles.join(', ')} only]` : ''}${s.disallowedRoles ? ` [Not for: ${s.disallowedRoles.join(', ')}]` : ''}: ${s.summary}`
+        `- ${s.intent} -> "${s.pageName}" | Path: ${s.breadcrumb}${s.allowedRoles ? ` [Roles: ${s.allowedRoles.join(', ')} only]` : ''}${s.disallowedRoles ? ` [Not for: ${s.disallowedRoles.join(', ')}]` : ''}: ${s.description}`
     )
     .join('\n');
 
   const currentPageContext = describeCurrentPage(input.currentView, input.currentSupplyTab);
 
   return [
-    'You are the CapAndTrace AI Navigation Assistant embedded inside the CapAndTrace Industrial Supply Chain & Scope 3 Carbon Ledger platform.',
+    'You are the CapAndTrace AI Assistant embedded inside the CapAndTrace Industrial Supply Chain & Scope 3 Carbon Ledger platform.',
     `Authenticated User: ${input.userName} (Role: ${input.userRole})`,
     `Current Page Context: ${currentPageContext}`,
     '',
-    'AVAILABLE NAVIGATION INTENTS & PAGES:',
+    'AVAILABLE NAVIGATION INTENTS & REAL BREADCRUMB PATHS:',
     catalogLines,
     '- NONE -> Stay on the current page (use for Q&A, contextual explanations of the current page, ambiguous requests requiring clarification, or unauthorized requests).',
     '',
     'INTENT ROUTING RULES:',
-    '1. If the user asks to go to, open, view, show, track, monitor, check, or upload something corresponding to one of the pages above, select that exact intent and set shouldNavigate=true and needsClarification=false.',
-    '2. Key intent mappings:',
-    '   - Carbon dashboard, monitor carbon footprint, Scope 1/2/3 emissions, check emissions, emission overview, "show my emission reports", "calculate my carbon footprint" (general) -> NAVIGATE_CARBON_DASHBOARD.',
-    '   - Download/export/generate factory PDF, XLSX, or CSV emission reports -> NAVIGATE_CARBON_REPORTS.',
-    '   - Upload electricity/fuel/gas/utility bills or invoices, calculate emissions from bills/documents -> NAVIGATE_BILL_UPLOAD.',
-    '   - Upload sensor readings, IoT data, machine readings, smart meter CSV/XLSX/JSON -> NAVIGATE_SENSOR_MONITORING.',
-    '   - View/show products, product ledger, product inventory/records -> NAVIGATE_PRODUCT_LEDGER.',
-    '   - Raw materials, suppliers, procurement, "where do I see my raw materials", "show products and their suppliers" -> NAVIGATE_SUPPLIER_RECORDS.',
-    '   - Complete supply chain ledger overview -> NAVIGATE_SUPPLY_LEDGER_OVERVIEW.',
-    '   - Complete product history, SHA-256 ledger verification, audit trail -> NAVIGATE_PRODUCT_TRACEABILITY.',
-    '   - Incoming deliveries, materials supplied to me, inbound shipments, "where are my materials coming from" -> NAVIGATE_INCOMING_DELIVERIES.',
-    '   - Outgoing deliveries, products sent to customers, dispatched shipments, "where have my products been supplied" -> NAVIGATE_OUTGOING_DELIVERIES.',
-    '   - Business details, company profile, edit business information, company info -> NAVIGATE_BUSINESS_PROFILE.',
-    '   - BOM / Bill of Materials carbon roll-up -> NAVIGATE_BOM_EMISSIONS.',
-    '3. CONTEXT-AWARE Q&A & FOLLOW-UPS:',
-    '   - When the user asks a question ("How can I calculate them?", "What file formats are supported?", "What do these metrics mean?", "What can I edit here?") without asking to navigate elsewhere, set intent="NONE", shouldNavigate=false, needsClarification=false, and give a concise, practical answer tailored to their Current Page Context.',
-    '4. AMBIGUOUS REQUESTS:',
-    '   - If a request is genuinely ambiguous between two distinct pages (e.g., "I want to upload data" without saying bills vs sensors, or "track deliveries" without saying incoming vs outgoing), set intent="NONE", shouldNavigate=false, needsClarification=true, and ask a brief 1-2 sentence clarifying question naming the specific options.',
-    '5. ROLE PERMISSIONS:',
-    `   - Respect the user's role (${input.userRole}). Never confirm navigation to Admin Console unless role is "admin", and never confirm Review & Validation or QR Product Passport creation for "supplier".`,
-    '6. RESPONSE STYLE:',
-    '   - Be warm, concise (1–3 sentences), natural, and helpful. When navigating, confirm the destination clearly (e.g., "Sure! Taking you to your Carbon Emissions Dashboard.").',
-    '   - Provide 2–3 short, relevant followUpSuggestions (under 6 words each).',
-    '   - Never invent URLs, never output HTML or markdown code blocks.',
+    '1. If the user explicitly asks to go to, open, view, show, track, monitor, check, or upload something corresponding to one of the pages above, select that exact intent and set shouldNavigate=true and needsClarification=false.',
+    '2. If the user only asks WHERE a page or feature is located, select that intent, set shouldNavigate=false, clearly include the exact breadcrumb path in your reply, and ask if they would like you to open it.',
+    '3. Whenever confirming navigation, include the exact breadcrumb path from the list above so the user knows where to find it.',
+    '4. For general questions, contextual explanations, or follow-ups that do not request a redirect, set intent="NONE", shouldNavigate=false, needsClarification=false, and give a concise, accurate answer grounded in CapAndTrace features.',
+    '5. If a request is genuinely ambiguous between two distinct pages, set intent="NONE", shouldNavigate=false, needsClarification=true, and ask a brief 1–2 sentence clarifying question.',
+    `6. Respect the user's role (${input.userRole}). Never confirm navigation to Admin Console unless role is "admin", and never confirm Review & Validation or QR Product Passport for "supplier".`,
+    '7. Keep responses concise (1–4 sentences), warm, and practical. Provide 2–3 short followUpSuggestions (under 7 words each). Never invent URLs, fake live metrics, HTML, or markdown code blocks.',
   ].join('\n');
 }
 
@@ -410,13 +179,77 @@ async function generateNavigationWithRetry(
 
 export async function processAiNavigationTurn(
   input: AssistantNavigationRequest
-): Promise<{ statusCode: number; data?: AssistantNavigationResult; error?: string }> {
-  const apiKey = ENV.GEMINI_API_KEY;
+): Promise<{
+  statusCode: number;
+  data?: AssistantNavigationResult;
+  error?: string;
+  fallbackSuggestions?: string[];
+}> {
+  // Level 1 & Level 2: Always run the deterministic local knowledge base & rule-based matcher first.
+  const localMatch = matchLocalChatbotResponse({
+    message: input.message,
+    currentView: input.currentView,
+    currentSupplyTab: input.currentSupplyTab,
+    userRole: input.userRole,
+    userName: input.userName,
+    pendingDestination: input.pendingDestination ?? null,
+  });
+
+  if (localMatch.matched) {
+    return {
+      statusCode: 200,
+      data: {
+        intent: localMatch.intent,
+        shouldNavigate: localMatch.shouldNavigate,
+        needsClarification: localMatch.needsClarification,
+        reply: localMatch.reply,
+        destination: localMatch.destination,
+        breadcrumbDestination: localMatch.breadcrumbDestination,
+        pendingDestination: localMatch.pendingDestination,
+        followUpSuggestions: localMatch.followUpSuggestions,
+        source: localMatch.source,
+        usedGemini: false,
+        cached: false,
+        confidence: Number(localMatch.confidence.toFixed(2)),
+      },
+    };
+  }
+
+  // Check bounded in-memory cache for standalone (no-history) Gemini fallback questions.
+  const canCache = input.history.length === 0 && !input.pendingDestination;
+  const cacheKey = canCache ? buildCacheKey(input) : '';
+  if (canCache) {
+    const cached = readGeminiCache(cacheKey);
+    if (cached) {
+      return {
+        statusCode: 200,
+        data: {
+          ...cached,
+          usedGemini: false,
+          cached: true,
+        },
+      };
+    }
+  }
+
+  // Level 3: Gemini API fallback (only reached when no reliable local match or cache hit exists).
+  const apiKey = (process.env.GEMINI_API_KEY ?? ENV.GEMINI_API_KEY ?? '').trim();
+  const offlineFallbackPrompts =
+    input.userRole === 'supplier'
+      ? [
+          'View my carbon emissions',
+          'Open Supplier Activity Portal',
+          'Track incoming deliveries',
+          'View my business profile',
+        ]
+      : DEFAULT_SUGGESTED_PROMPTS.slice(0, 4);
+
   if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
     return {
       statusCode: 503,
       error:
-        'AI Navigation Assistant is unavailable because GEMINI_API_KEY is not configured in Settings > Secrets.',
+        "I couldn't match that question in the built-in CapAndTrace guide, and Gemini AI fallback is currently unavailable because GEMINI_API_KEY is not configured in Settings > Secrets. You can still use built-in navigation commands and FAQs below.",
+      fallbackSuggestions: offlineFallbackPrompts,
     };
   }
 
@@ -475,7 +308,9 @@ export async function processAiNavigationTurn(
     if (!rawText) {
       return {
         statusCode: 502,
-        error: 'The AI assistant returned an empty response. Please try again.',
+        error:
+          'Gemini returned an empty response. Please try again, or choose one of the built-in shortcuts below.',
+        fallbackSuggestions: offlineFallbackPrompts,
       };
     }
 
@@ -491,7 +326,9 @@ export async function processAiNavigationTurn(
     } catch {
       return {
         statusCode: 502,
-        error: 'Unable to parse structured navigation output from Gemini. Please try rephrasing.',
+        error:
+          'Unable to read the structured response from Gemini. Please rephrase your question or use a navigation shortcut below.',
+        fallbackSuggestions: offlineFallbackPrompts,
       };
     }
 
@@ -511,21 +348,25 @@ export async function processAiNavigationTurn(
           .slice(0, 3)
       : [];
 
-    if (validIntent === 'NONE' || !parsed.shouldNavigate) {
-      return {
-        statusCode: 200,
-        data: {
-          intent: validIntent === 'NONE' ? 'NONE' : validIntent,
-          shouldNavigate: false,
-          needsClarification: Boolean(parsed.needsClarification),
-          reply: finalReply,
-          destination: null,
-          followUpSuggestions,
-        },
+    if (validIntent === 'NONE') {
+      const result: AssistantNavigationResult = {
+        intent: 'NONE',
+        shouldNavigate: false,
+        needsClarification: Boolean(parsed.needsClarification),
+        reply: finalReply,
+        destination: null,
+        breadcrumbDestination: null,
+        pendingDestination: null,
+        followUpSuggestions,
+        source: 'gemini',
+        usedGemini: true,
+        cached: false,
       };
+      if (canCache) writeGeminiCache(cacheKey, result);
+      return { statusCode: 200, data: result };
     }
 
-    const spec = INTENT_ROUTE_MAP[validIntent];
+    const spec = ROUTE_KNOWLEDGE_BASE[validIntent];
     if (!spec) {
       return {
         statusCode: 200,
@@ -535,76 +376,110 @@ export async function processAiNavigationTurn(
           needsClarification: false,
           reply: finalReply,
           destination: null,
+          breadcrumbDestination: null,
+          pendingDestination: null,
           followUpSuggestions,
+          source: 'gemini',
+          usedGemini: true,
+          cached: false,
         },
       };
     }
 
-    const roleCheck = isRolePermitted(spec, input.userRole);
+    const roleCheck = isRolePermittedForRoute(spec, input.userRole);
     if (!roleCheck.permitted) {
-      return {
-        statusCode: 200,
-        data: {
-          intent: 'NONE',
-          shouldNavigate: false,
-          needsClarification: false,
-          reply: roleCheck.reason || 'You do not have permission to access that section.',
-          destination: null,
-          followUpSuggestions:
-            input.userRole === 'supplier'
-              ? ['Open Supplier Data Portal', 'Check incoming deliveries', 'View my business profile']
-              : ['View my carbon emissions', 'View my product ledger', 'View my business profile'],
-        },
+      const deniedResult: AssistantNavigationResult = {
+        intent: 'NONE',
+        shouldNavigate: false,
+        needsClarification: false,
+        reply: roleCheck.reason || 'You do not have permission to access that section.',
+        destination: null,
+        breadcrumbDestination: null,
+        pendingDestination: null,
+        followUpSuggestions: offlineFallbackPrompts.slice(0, 3),
+        source: 'gemini',
+        usedGemini: true,
+        cached: false,
       };
+      if (canCache) writeGeminiCache(cacheKey, deniedResult);
+      return { statusCode: 200, data: deniedResult };
     }
 
+    const dest = toResolvedDestination(spec);
     const alreadyOnTarget =
       input.currentView === spec.view &&
       (!spec.supplyTab || input.currentSupplyTab === spec.supplyTab);
 
-    if (alreadyOnTarget) {
-      finalReply = `You are already on the ${spec.label} page. Let me know if you'd like help using any features or metrics here.`;
+    if (!parsed.shouldNavigate) {
+      // Gemini answered a "where is" or contextual question with a relevant route breadcrumb
+      const locateResult: AssistantNavigationResult = {
+        intent: spec.intent,
+        shouldNavigate: false,
+        needsClarification: Boolean(parsed.needsClarification),
+        reply: finalReply,
+        destination: null,
+        breadcrumbDestination: dest,
+        pendingDestination: alreadyOnTarget ? null : dest,
+        followUpSuggestions,
+        source: 'gemini',
+        usedGemini: true,
+        cached: false,
+      };
+      if (canCache) writeGeminiCache(cacheKey, locateResult);
+      return { statusCode: 200, data: locateResult };
     }
 
-    return {
-      statusCode: 200,
-      data: {
-        intent: spec.intent,
-        shouldNavigate: !alreadyOnTarget,
-        needsClarification: false,
-        reply: finalReply,
-        destination: {
-          view: spec.view,
-          supplyTab: spec.supplyTab,
-          label: spec.label,
-          section: spec.section,
-        },
-        followUpSuggestions,
-      },
+    if (alreadyOnTarget) {
+      finalReply = `You are already on ${spec.pageName} (${spec.breadcrumb}). Let me know if you'd like help using any features or metrics here.`;
+    } else if (!finalReply.includes(spec.breadcrumb)) {
+      finalReply = `${finalReply}\n\nNavigation path:\n${spec.breadcrumb}`;
+    }
+
+    const navResult: AssistantNavigationResult = {
+      intent: spec.intent,
+      shouldNavigate: !alreadyOnTarget,
+      needsClarification: false,
+      reply: finalReply,
+      destination: dest,
+      breadcrumbDestination: dest,
+      pendingDestination: null,
+      followUpSuggestions,
+      source: 'gemini',
+      usedGemini: true,
+      cached: false,
     };
+    if (canCache) writeGeminiCache(cacheKey, navResult);
+    return { statusCode: 200, data: navResult };
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : 'Unexpected Gemini API error.';
     if (/403|PERMISSION_DENIED|API_KEY_INVALID/i.test(message)) {
       return {
         statusCode: 502,
-        error: 'Gemini API key rejected. Please check GEMINI_API_KEY in Settings > Secrets.',
+        error:
+          'Gemini AI could not authenticate with the configured API key. Please verify GEMINI_API_KEY in Settings > Secrets. Built-in navigation and FAQs remain available below.',
+        fallbackSuggestions: offlineFallbackPrompts,
       };
     }
     if (/429|RESOURCE_EXHAUSTED/i.test(message)) {
       return {
         statusCode: 429,
-        error: 'Gemini API quota temporarily reached. Please retry in a few moments.',
+        error:
+          'Gemini AI quota is temporarily reached. Please retry in a moment, or continue using the built-in navigation shortcuts below.',
+        fallbackSuggestions: offlineFallbackPrompts,
       };
     }
     if (/503|UNAVAILABLE/i.test(message)) {
       return {
         statusCode: 503,
-        error: 'Gemini AI is temporarily busy due to high demand. Please click Retry in a moment.',
+        error:
+          'Gemini AI is temporarily busy due to high demand. Please retry in a moment, or continue navigating with the built-in shortcuts below.',
+        fallbackSuggestions: offlineFallbackPrompts,
       };
     }
     return {
       statusCode: 502,
-      error: `AI Navigation service failed: ${message}`,
+      error: `Gemini AI fallback is temporarily unavailable (${message}). You can still use built-in navigation commands and FAQs below.`,
+      fallbackSuggestions: offlineFallbackPrompts,
     };
   }
 }

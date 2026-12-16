@@ -143,7 +143,15 @@ export interface AssistantDestination {
   supplyTab?: 'inventory' | 'procurement' | 'incoming' | 'outgoing' | 'ledger';
   label: string;
   section: string;
+  breadcrumb?: string;
+  routePath?: string;
 }
+
+export type AssistantResponseSource =
+  | 'local-navigation'
+  | 'local-faq'
+  | 'local-guidance'
+  | 'gemini';
 
 export interface AssistantNavigationResponse {
   intent: string;
@@ -151,7 +159,13 @@ export interface AssistantNavigationResponse {
   needsClarification: boolean;
   reply: string;
   destination: AssistantDestination | null;
+  breadcrumbDestination?: AssistantDestination | null;
+  pendingDestination?: AssistantDestination | null;
   followUpSuggestions: string[];
+  source?: AssistantResponseSource;
+  usedGemini?: boolean;
+  cached?: boolean;
+  confidence?: number;
 }
 
 export interface AssistantChatMessage {
@@ -160,7 +174,9 @@ export interface AssistantChatMessage {
   text: string;
   timestamp: string;
   navigatedTo?: AssistantDestination | null;
+  breadcrumbDestination?: AssistantDestination | null;
   suggestions?: string[];
+  source?: AssistantResponseSource;
   isError?: boolean;
 }
 
