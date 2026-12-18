@@ -16,6 +16,7 @@ import {
   UserPlus,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
+import { PageInfoButton, PageInfoPanel } from './PageInfoPanel';
 import type { IndustryType, Organization, Role } from '../types/domain';
 
 const ROLE_META: Record<
@@ -76,6 +77,7 @@ export const LoginScreen: React.FC = () => {
   const [password, setPassword] = useState('apex2026');
   const [authError, setAuthError] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [infoPanelOpen, setInfoPanelOpen] = useState(false);
 
   // Registration form fields
   const [businessName, setBusinessName] = useState('');
@@ -139,7 +141,11 @@ export const LoginScreen: React.FC = () => {
               </p>
             </div>
           </div>
-          <div className="flex items-center gap-3 shrink-0">
+          <div className="flex items-center gap-2.5 sm:gap-3 shrink-0">
+            <PageInfoButton
+              onClick={() => setInfoPanelOpen((prev) => !prev)}
+              isOpen={infoPanelOpen}
+            />
             <button
               onClick={toggleDarkMode}
               aria-label="Toggle color theme"
@@ -491,6 +497,12 @@ export const LoginScreen: React.FC = () => {
           </div>
         </section>
       </main>
+
+      <PageInfoPanel
+        isOpen={infoPanelOpen}
+        onClose={() => setInfoPanelOpen(false)}
+        guideKey={authMode === 'register' ? 'login-register' : 'login-signin'}
+      />
     </div>
   );
 };

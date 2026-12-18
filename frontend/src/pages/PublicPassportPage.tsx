@@ -1,11 +1,13 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
 import { ArrowLeft, CheckCircle2, Clock, ShieldCheck, AlertTriangle } from 'lucide-react';
+import { PageInfoButton, PageInfoPanel } from '../components/PageInfoPanel';
 import { useApp } from '../context/AppContext';
 import { rollupBatchEmissions } from '../services/rollupEngine';
 
 export const PublicPassportPage: React.FC = () => {
   const { db, passportToken, exitPublicPassport, openPublicPassport } = useApp();
+  const [infoPanelOpen, setInfoPanelOpen] = useState(false);
 
   const matched = useMemo(() => {
     if (!db || !passportToken) return null;
@@ -37,6 +39,12 @@ export const PublicPassportPage: React.FC = () => {
     return (
       <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex items-center justify-center p-6">
         <div className="max-w-md w-full p-6 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-center space-y-4">
+          <div className="flex justify-end -mt-1 -mr-1">
+            <PageInfoButton
+              onClick={() => setInfoPanelOpen((prev) => !prev)}
+              isOpen={infoPanelOpen}
+            />
+          </div>
           <h1 className="text-lg font-bold">Product Passport Not Found</h1>
           <p className="text-xs text-slate-500">
             No batch matched traceability token &ldquo;{passportToken}&rdquo;.
@@ -48,6 +56,11 @@ export const PublicPassportPage: React.FC = () => {
             Return to CapAndTrace
           </button>
         </div>
+        <PageInfoPanel
+          isOpen={infoPanelOpen}
+          onClose={() => setInfoPanelOpen(false)}
+          guideKey="public-passport"
+        />
       </div>
     );
   }
@@ -78,9 +91,15 @@ export const PublicPassportPage: React.FC = () => {
             <ArrowLeft className="w-4 h-4" />
             <span>Back to Workspace</span>
           </button>
-          <span className="text-xs font-semibold text-emerald-700 dark:text-emerald-400">
-            Public Digital Product Passport
-          </span>
+          <div className="flex items-center gap-2.5">
+            <span className="text-xs font-semibold text-emerald-700 dark:text-emerald-400">
+              Public Digital Product Passport
+            </span>
+            <PageInfoButton
+              onClick={() => setInfoPanelOpen((prev) => !prev)}
+              isOpen={infoPanelOpen}
+            />
+          </div>
         </div>
 
         <article className="p-6 sm:p-8 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-6">
@@ -176,6 +195,12 @@ export const PublicPassportPage: React.FC = () => {
           ))}
         </div>
       </div>
+
+      <PageInfoPanel
+        isOpen={infoPanelOpen}
+        onClose={() => setInfoPanelOpen(false)}
+        guideKey="public-passport"
+      />
     </div>
   );
 };

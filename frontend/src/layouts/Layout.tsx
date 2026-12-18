@@ -36,6 +36,8 @@ import {
 } from 'lucide-react';
 import { useApp, type NavView, type SupplyModuleTab } from '../context/AppContext';
 import { CapAndTraceAssistant } from '../components/CapAndTraceAssistant';
+import { PageInfoButton, PageInfoPanel } from '../components/PageInfoPanel';
+import { resolvePageGuideKey, type PageGuideKey } from '../data/pageInfoGuides';
 import { getVisibleBatchesForUser, getVisibleNotificationsForUser } from '../services/repository';
 import type { Role } from '../types/domain';
 
@@ -310,6 +312,8 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
   const [profileMenuOpen, setProfileMenuOpen] = useState(false);
+  const [infoPanelOpen, setInfoPanelOpen] = useState(false);
+  const [infoOverrideKey, setInfoOverrideKey] = useState<PageGuideKey | null>(null);
 
   const [openSections, setOpenSections] = useState<Record<'carbon' | 'supply', boolean>>(() => {
     const isSupply =
@@ -346,6 +350,11 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
       setOpenSections((prev) => (prev.carbon ? prev : { ...prev, carbon: true }));
     }
   }, [activeView]);
+
+  // Keep contextual page guide aligned when the user navigates to another view or tab
+  useEffect(() => {
+    setInfoOverrideKey(null);
+  }, [activeView, supplyLedgerTab]);
 
   // Close popovers on outside click
   useEffect(() => {
@@ -387,6 +396,19 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
 
   const breadcrumb = getBreadcrumbMeta(activeView, supplyLedgerTab);
   const currentTourDef = tourStep !== null ? TOUR_STEPS[tourStep] : null;
+  const activeGuideKey =
+    infoOverrideKey ?? resolvePageGuideKey(activeView, supplyLedgerTab, currentUser.role);
+
+  const handleTogglePageInfo = () => {
+    setNotifOpen(false);
+    setProfileMenuOpen(false);
+    if (infoPanelOpen && infoOverrideKey === null) {
+      setInfoPanelOpen(false);
+    } else {
+      setInfoOverrideKey(null);
+      setInfoPanelOpen(true);
+    }
+  };
 
   const isSubItemActive = (item: SubMenuItem): boolean => {
     if (item.view === 'supply-chain-ledger') {
@@ -536,13 +558,26 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
           role="menu"
           aria-label="Profile and Settings"
         >
-          <div className="px-3.5 py-2.5 border-b border-slate-100 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40">
-            <p className="text-xs font-semibold text-slate-900 dark:text-white truncate">
-              {currentUser.name}
-            </p>
-            <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-              {orgName} · <span className="capitalize">{currentUser.role}</span>
-            </p>
+          <div className="px-3.5 py-2.5 border-b border-slate-100 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 flex items-start justify-between gap-2">
+            <div className="min-w-0">
+              <p className="text-xs font-semibold text-slate-900 dark:text-white truncate">
+                {currentUser.name}
+              </p>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                {orgName} · <span className="capitalize">{currentUser.role}</span>
+              </p>
+            </div>
+            <PageInfoButton
+              variant="compact"
+              label="Open Profile & Settings guide"
+              onMouseDown={(e) => e.stopPropagation()}
+              onClick={() => {
+                setInfoOverrideKey('account-settings');
+                setInfoPanelOpen(true);
+                setProfileMenuOpen(false);
+                setMobileMenuOpen(false);
+              }}
+            />
           </div>
 
           {/* Account / Role Switcher */}
@@ -846,6 +881,12 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
                 </div>
               )}
 
+              {/* Contextual Page Guide */}
+              <PageInfoButton
+                onClick={handleTogglePageInfo}
+                isOpen={infoPanelOpen && infoOverrideKey === null}
+              />
+
               {/* Notifications Bell */}
               <div ref={notifRef} className="relative">
                 <button
@@ -987,6 +1028,14 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
 
       {/* Floating AI Website Navigation Assistant */}
       <CapAndTraceAssistant />
+
+      {/* Contextual Page Guide Side Panel */}
+      <PageInfoPanel
+        isOpen={infoPanelOpen}
+        onClose={() => setInfoPanelOpen(false)}
+        guideKey={activeGuideKey}
+        userRole={currentUser.role}
+      />
 
       {/* Toast Stack */}
       <div
